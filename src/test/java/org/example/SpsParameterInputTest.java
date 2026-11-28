@@ -106,8 +106,9 @@ class SpsParameterInputTest
         send(OscTestPackets.bundle(
                 OscTestPackets.message(PLUG + "DepthOthers", 1f),
                 OscTestPackets.message(PLUG + "DepthOthers_PointSeparation", 0.2f)));
-        assertThat(awaitValues(1)).containsExactly(0f);
+        await(() -> rescanRequests.get() == 1);
         assertThat(rescanRequests).hasValue(1);
+        assertThat(processor.values).isEmpty(); // The depth is not known, so the device is left where it is
 
         input.seed(List.of(
                 new OscQueryNode(PLUG + "LengthMult1", "f", 1, 0.01f),

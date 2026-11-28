@@ -103,6 +103,50 @@ class HdspSmoothedParameterProcessorTest
         }
     }
 
+    /**
+     * SPS 3 has no penetration parameter: the depth is calculated from the separation of a contact, and VRChat
+     * sends the proximity of that contact every frame as well, in a packet of its own. A depth that was passed on
+     * with both of them stopped the device after the first movement, because a value that repeats the one before
+     * it tells the processor that the user stopped.
+     */
+    @Test
+    void sliderFollowsAnSps3PlugWhoseProximityArrivesEveryFrameAsWell()
+    {
+        var harness = new Harness(Harness.handyConfig());
+        String plug = "/avatar/parameters/OGB/Plug/Test/";
+        float length = 0.01f * 18f;
+        var tracker = new Sps3DepthTracker(List.of(plug + "DepthOthers"), depth -> harness.feed(1f - depth), () -> {});
+        tracker.seed(java.util.Map.of(plug + "LengthMult1", 0.01f, plug + "LengthMult2", 18f));
+        // Position of the input (1 = fully out): full strokes of 1.5 seconds
+        DoubleUnaryOperator input = t -> 0.5 + 0.45 * Math.cos(2 * Math.PI * t / 1500.0);
+
+        long durationMs = 9000;
+        long nextFrameMs = harness.virtualTimeMs;
+        while (harness.virtualTimeMs < harness.startTimeMs + durationMs)
+        {
+            harness.virtualTimeMs += TICK_MS;
+            if (harness.virtualTimeMs >= nextFrameMs)
+            {
+                nextFrameMs += VRCHAT_FRAME_MS;
+                long t = harness.virtualTimeMs - harness.startTimeMs;
+                float separation = (float) (input.applyAsDouble(t) * length);
+                tracker.update(java.util.Map.of(plug + "DepthOthers_PointSeparation", separation));
+                tracker.update(java.util.Map.of(plug + "DepthOthers", 0.3f + separation));
+            }
+            harness.tick();
+        }
+
+        for (long t = 1000; t < durationMs; t += 50)
+        {
+            double inputPosition = input.applyAsDouble(t);
+            double sliderPosition = harness.sliderPositionAt(harness.startTimeMs() + t);
+            assertThat(Math.abs(inputPosition - sliderPosition))
+                    .as("slider tracking at t=%sms (input %s%%, slider %s%%)", t, inputPosition * 100,
+                            sliderPosition * 100)
+                    .isLessThan(0.2);
+        }
+    }
+
     @Test
     void fasterInputCorrectsTheSpeedWithoutWaitingForTheEndpoint()
     {

@@ -42,6 +42,12 @@ import java.util.function.Consumer;
  * {@code DepthRadius} practically never do. Their current values are therefore read through OSCQuery and passed
  * to {@link #seed}. A value received over OSC always wins over a value read through OSCQuery.
  * <p>
+ * A depth is only reported when it changed, like VRChat only sends a parameter that changed. The processors rely
+ * on that: a value that repeats the one before it tells them that the user stopped moving. VRChat sends many other
+ * values of a plug (its proximity, the velocity of the contact, ...) several times per frame, so reporting the
+ * depth with each of them stops the device after a few movements. For the same reason a length that only jitters
+ * (the scale of the avatar is measured with a contact, which is never perfectly still) does not change the depth.
+ * <p>
  * All methods are thread-safe: OSC values arrive on the listener thread and OSCQuery values on the scanner thread.
  * The depth listener is called while the lock is held, so depths are always delivered in the order they were
  * calculated.
@@ -66,6 +72,11 @@ public class Sps3DepthTracker
 
     /** Estimated lengths of older plugs above this (meters) are measurement errors. */
     private static final float MAX_ESTIMATED_PLUG_LENGTH = 3f;
+    /**
+     * Part of the plug length it has to change by before the new length is used: a length that jitters would
+     * report a depth that (nearly) repeats the one before it, which looks like a stop (see the class comment).
+     */
+    private static final float LENGTH_JITTER_RATIO = 0.005f;
     /** Change (meters) of a plug length that is worth logging. */
     private static final float LENGTH_LOG_THRESHOLD = 0.005f;
     /** Minimum time between two requests for the values that are missing. */
@@ -87,8 +98,8 @@ public class Sps3DepthTracker
     /**
      * @param contactPatterns       OSC patterns of the depth contacts to follow, for example
      *                              {@code /avatar/parameters/OGB/Plug/&#42;/DepthOthers}
-     * @param depthListener         called with the penetration depth (0-1) whenever a value of a followed plug or
-     *                              socket was received over OSC, and when values read through OSCQuery changed it
+     * @param depthListener         called with the penetration depth (0-1) of the followed plugs and sockets
+     *                              whenever it changed
      * @param missingValuesListener called (at most every few seconds) while a depth cannot be calculated because
      *                              values that VRChat does not send on its own are missing
      */
@@ -106,9 +117,9 @@ public class Sps3DepthTracker
     }
 
     /**
-     * Applies the values that were received in one OSC packet. Values that belong together (for example the
-     * proximity and the separation of a contact) are sent by VRChat in the same packet, so the depth is only
-     * calculated after all of them were applied.
+     * Applies the values that were received in one OSC packet. The depth is calculated after all of them were
+     * applied. VRChat sends every parameter in a packet of its own though, so the proximity and the separation of
+     * a contact usually arrive one after the other.
      *
      * @param valuesByAddress values by their OSC address; addresses that do not belong to SPS 3 are ignored
      */
@@ -159,11 +170,9 @@ public class Sps3DepthTracker
         {
             depth = Math.max(depth, depth(zone));
         }
-        // Reading the values through OSCQuery again must not look like movement, so it only reports a new depth
-        boolean report = receivedOverOsc || depth != lastDepth;
-        lastDepth = depth;
-        if (report)
+        if (depth != lastDepth)
         {
+            lastDepth = depth;
             depthListener.accept(depth);
         }
     }
@@ -250,8 +259,21 @@ public class Sps3DepthTracker
             onLengthUnknown(zone, contact);
             return 0;
         }
+        length = steadyLength(zone, contact, length);
         logLength(zone, contact, length);
         return Math.clamp(1 - zone.number(contact + POINT_SEPARATION_SUFFIX) / length, 0f, 1f);
+    }
+
+    /** @return the length that was used before unless the given one differs from it by more than its jitter */
+    private static float steadyLength(Zone zone, String contact, float length)
+    {
+        Float used = zone.usedLengths.get(contact);
+        if (used != null && Math.abs(length - used) <= used * LENGTH_JITTER_RATIO)
+        {
+            return used;
+        }
+        zone.usedLengths.put(contact, length);
+        return length;
     }
 
     /** @return the length (world meters) of the plug, from the two multipliers VRCFury splits it into */
@@ -357,6 +379,8 @@ public class Sps3DepthTracker
         private final Set<String> receivedOverOsc = new HashSet<>();
         /** Estimated length of the older plug that is in the socket, by contact. */
         private final Map<String, Float> estimatedLengths = new HashMap<>();
+        /** Length the depth of a contact is calculated with (see {@link #steadyLength}), by contact. */
+        private final Map<String, Float> usedLengths = new HashMap<>();
         private final Map<String, Float> loggedLengths = new HashMap<>();
         private final Set<String> warnedAboutMissingValues = new HashSet<>();
 

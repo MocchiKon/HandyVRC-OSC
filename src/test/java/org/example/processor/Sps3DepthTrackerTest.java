@@ -145,6 +145,48 @@ class Sps3DepthTrackerTest
     }
 
     @Test
+    void depthIsOnlyReportedWhenItChanged()
+    {
+        var tracker = tracker(ANY_PLUG_OTHERS);
+        tracker.update(values(PLUG + "LengthMult1", 0.01f, PLUG + "LengthMult2", 40f,
+                PLUG + "DepthOthers", 0.5f, PLUG + "DepthOthers_PointSeparation", 0.1f));
+        assertThat(depths).hasSize(1);
+        assertDepth(0.75f);
+
+        // What VRChat sends for a plug every frame next to the separation the depth is calculated from. A depth
+        // that is reported again looks like the user stopped moving, which stops the device
+        tracker.update(values(PLUG + "DepthOthers", 0.52f));
+        tracker.update(values(PLUG + "DepthOthers_SenderVelocityMagnitude", 0.3f));
+        tracker.update(values(PLUG + "TouchOthers", 0.9f, PLUG + "DepthSelf", 0.2f));
+        tracker.update(values(PLUG + "DepthOthers_PointSeparation", 0.1f));
+        tracker.seed(values(PLUG + "LengthMult2", 40f, PLUG + "FrotOthers", 0f));
+        assertThat(depths).hasSize(1);
+
+        tracker.update(values(PLUG + "DepthOthers_PointSeparation", 0.2f));
+        assertThat(depths).hasSize(2);
+        assertDepth(0.5f);
+    }
+
+    @Test
+    void jitterOfThePlugLengthDoesNotChangeTheDepth()
+    {
+        var tracker = tracker(ANY_PLUG_OTHERS);
+        tracker.update(values(PLUG + "LengthMult1", 0.01f, PLUG + "LengthMult2", 40f,
+                PLUG + "DepthOthers", 1f, PLUG + "DepthOthers_PointSeparation", 0.1f));
+
+        // The scale of the avatar is measured with a contact, so it is never perfectly still
+        tracker.update(values(PLUG + "LengthMult1", 0.010001f));
+        tracker.update(values(PLUG + "LengthMult1", 0.009999f));
+        assertThat(depths).hasSize(1);
+        assertDepth(0.75f);
+
+        // The avatar was scaled up: the plug is longer now
+        tracker.update(values(PLUG + "LengthMult1", 0.0125f));
+        assertThat(depths).hasSize(2);
+        assertDepth(0.8f);
+    }
+
+    @Test
     void onlyTheConfiguredContactMovesTheDevice()
     {
         var tracker = tracker(ANY_PLUG_OTHERS);
@@ -274,10 +316,11 @@ class Sps3DepthTrackerTest
         return new Sps3DepthTracker(List.of(contactPatterns), depths::add, () -> missingValuesRequests++);
     }
 
+    /** Checks the depth the device was told last; it rests at 0 until the first depth is reported. */
     private void assertDepth(float expected)
     {
-        assertThat(depths).as("calculated depths").isNotEmpty();
-        assertThat(depths.getLast()).isCloseTo(expected, within(0.0001f));
+        float current = depths.isEmpty() ? 0f : depths.getLast();
+        assertThat(current).isCloseTo(expected, within(0.0001f));
     }
 
     private static Map<String, Float> values(Object... addressesAndValues)
