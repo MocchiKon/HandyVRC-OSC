@@ -35,12 +35,14 @@ final class SpsParameterInput
     static final String AVATAR_CHANGE_ADDRESS = "/avatar/change";
 
     private final Sps3DepthTracker sps3Tracker;
+    private final ParameterProcessor processor;
     private final Runnable rescanRequest;
     private final List<Runnable> unregisterListeners = new ArrayList<>();
 
-    private SpsParameterInput(Sps3DepthTracker sps3Tracker, Runnable rescanRequest)
+    private SpsParameterInput(Sps3DepthTracker sps3Tracker, ParameterProcessor processor, Runnable rescanRequest)
     {
         this.sps3Tracker = sps3Tracker;
+        this.processor = processor;
         this.rescanRequest = rescanRequest;
     }
 
@@ -57,7 +59,7 @@ final class SpsParameterInput
         var tracker = sps3Parameters.isEmpty()
                 ? null
                 : new Sps3DepthTracker(sps3Parameters, processor::actOnValueChange, rescanRequest);
-        var input = new SpsParameterInput(tracker, rescanRequest);
+        var input = new SpsParameterInput(tracker, processor, rescanRequest);
         input.registerLegacyListener(osc, config, processor);
         if (tracker != null)
         {
@@ -140,6 +142,9 @@ final class SpsParameterInput
             {
                 sps3Tracker.reset();
             }
+            // The last value of the previous avatar says nothing about the new one, which only sends its values
+            // once they change. Without this the device (and the value shown) would stay where they were.
+            processor.actOnValueChange(0f);
             rescanRequest.run();
         }
         if (sps3Tracker == null)

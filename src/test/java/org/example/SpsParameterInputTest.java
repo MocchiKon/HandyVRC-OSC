@@ -171,6 +171,49 @@ class SpsParameterInputTest
     }
 
     @Test
+    void switchingFromAnSps2ToAnSps3AvatarNeedsNoRestart() throws Exception
+    {
+        register(config(SpsType.PENETRATOR, InteractWith.OTHERS));
+        send(OscTestPackets.message("/avatar/parameters/OGB/Pen/Big Pen/PenOthers", 0.4f));
+        assertThat(awaitValues(1)).containsExactly(0.4f);
+
+        send(OscTestPackets.message(SpsParameterInput.AVATAR_CHANGE_ADDRESS, "avtr_00000000-0000-0000-0000-000000000000"));
+        // The value of the previous avatar must not stay
+        assertThat(awaitValues(2)).containsExactly(0.4f, 0f);
+        assertThat(rescanRequests).hasValue(1);
+
+        input.seed(List.of(
+                new OscQueryNode(PLUG + "LengthMult1", "f", 1, 0.01f),
+                new OscQueryNode(PLUG + "LengthMult2", "f", 3, 40f)));
+        // VRChat sends every parameter in a packet of its own
+        send(OscTestPackets.message(PLUG + "DepthOthers", 1f));
+        send(OscTestPackets.message(PLUG + "DepthOthers_PointSeparation", 0.1f));
+
+        assertThat(awaitValues(3).getLast()).isCloseTo(0.75f, within(0.0001f));
+    }
+
+    @Test
+    void switchingFromAnSps3ToAnSps2AvatarNeedsNoRestart() throws Exception
+    {
+        register(config(SpsType.PENETRATOR, InteractWith.OTHERS));
+        input.seed(List.of(
+                new OscQueryNode(PLUG + "LengthMult1", "f", 1, 0.01f),
+                new OscQueryNode(PLUG + "LengthMult2", "f", 3, 40f)));
+        send(OscTestPackets.message(PLUG + "DepthOthers", 1f));
+        send(OscTestPackets.message(PLUG + "DepthOthers_PointSeparation", 0.1f));
+        assertThat(awaitValues(1).getLast()).isCloseTo(0.75f, within(0.0001f));
+
+        send(OscTestPackets.message(SpsParameterInput.AVATAR_CHANGE_ADDRESS, "avtr_00000000-0000-0000-0000-000000000000"));
+        assertThat(awaitValues(2).getLast()).isZero();
+        // What VRChat still reported for the previous avatar is gone from the next read
+        input.seed(List.of(new OscQueryNode("/avatar/parameters/OGB/Pen/Big Pen/PenOthers", "f", 1, 0f)));
+
+        send(OscTestPackets.message("/avatar/parameters/OGB/Pen/Big Pen/PenOthers", 0.4f));
+
+        assertThat(awaitValues(3).getLast()).isEqualTo(0.4f);
+    }
+
+    @Test
     void customSps3ParameterIsFollowedInsteadOfTheDefaults() throws Exception
     {
         register(ConfigProperties.defaults().toBuilder()

@@ -286,29 +286,38 @@ class Sps3DepthTrackerTest
     }
 
     @Test
-    void resetForgetsTheAvatarAndMovesTheDeviceOut()
+    void resetForgetsTheAvatar()
     {
         var tracker = tracker(ANY_PLUG_OTHERS);
         tracker.update(values(PLUG + "LengthMult1", 0.01f, PLUG + "LengthMult2", 40f,
                 PLUG + "DepthOthers", 1f, PLUG + "DepthOthers_PointSeparation", 0.1f));
-        assertDepth(0.75f);
+        assertThat(depths).hasSize(1);
 
         tracker.reset();
-        assertDepth(0f);
 
         // The length of the plug of the previous avatar is gone
         tracker.update(values(PLUG + "DepthOthers", 1f, PLUG + "DepthOthers_PointSeparation", 0.1f));
-        assertDepth(0f);
+        assertThat(depths).hasSize(1);
+
+        // The depth starts at 0 again, so the depth it had before the reset is reported again
+        tracker.update(values(PLUG + "LengthMult1", 0.01f, PLUG + "LengthMult2", 40f));
+        assertThat(depths).hasSize(2);
+        assertDepth(0.75f);
     }
 
     @Test
-    void resetWithoutAContactDoesNotMoveTheDevice()
+    void lengthThatWasReadTooEarlyIsAskedForAgain()
     {
         var tracker = tracker(ANY_PLUG_OTHERS);
 
-        tracker.reset();
-
+        // Right after an avatar was loaded VRChat reports its scale as 0 until it was measured
+        tracker.seed(values(PLUG + "LengthMult1", 0f, PLUG + "LengthMult2", 40f));
+        tracker.update(values(PLUG + "DepthOthers", 1f, PLUG + "DepthOthers_PointSeparation", 0.1f));
         assertThat(depths).isEmpty();
+        assertThat(missingValuesRequests).isEqualTo(1);
+
+        tracker.seed(values(PLUG + "LengthMult1", 0.01f, PLUG + "LengthMult2", 40f));
+        assertDepth(0.75f);
     }
 
     private Sps3DepthTracker tracker(String... contactPatterns)

@@ -142,16 +142,15 @@ public class Sps3DepthTracker
         apply(valuesByAddress, false, removed);
     }
 
-    /** Forgets everything, used when another avatar was loaded. */
+    /**
+     * Forgets everything, used when another avatar was loaded. The depth starts at 0 again; the caller tells the
+     * processor, as that applies to the parameters of SPS 2 as well.
+     */
     public synchronized void reset()
     {
         zones.clear();
         ignoredZones.clear();
-        if (lastDepth > 0)
-        {
-            lastDepth = 0;
-            depthListener.accept(0f);
-        }
+        lastDepth = 0;
     }
 
     private void apply(Map<String, Float> valuesByAddress, boolean receivedOverOsc, boolean zonesRemoved)
@@ -324,16 +323,18 @@ public class Sps3DepthTracker
 
     private void onLengthUnknown(Zone zone, String contact)
     {
+        // A value of 0 counts as missing too: right after an avatar was loaded VRChat reports the scale of the
+        // avatar as 0 until it was measured, and when that was read too early it has to be read again
         boolean needsOscQueryValues = zone.plug
-                ? zone.number(LENGTH_MULTIPLIER_1) == null || zone.number(LENGTH_MULTIPLIER_2) == null
-                : !zone.isNativePlug(contact) && zone.number(DEPTH_RADIUS) == null;
+                ? !isPositive(zone.number(LENGTH_MULTIPLIER_1)) || !isPositive(zone.number(LENGTH_MULTIPLIER_2))
+                : !zone.isNativePlug(contact) && !isPositive(zone.number(DEPTH_RADIUS));
         if (!needsOscQueryValues)
         {
             return; // The length is measured as soon as the plug moves
         }
         if (zone.warnedAboutMissingValues.add(contact))
         {
-            log.warn("SPS 3 {} '{}' is in contact, but {} was not received yet, so the penetration depth cannot be"
+            log.warn("SPS 3 {} '{}' is in contact, but {} is not known yet, so the penetration depth cannot be"
                             + " calculated. VRChat only sends these values when they change, they are read through"
                             + " OSCQuery instead: make sure OSC is enabled in VRChat, or load your avatar again.",
                     zone.kind(), zone.name,
@@ -345,6 +346,11 @@ public class Sps3DepthTracker
             lastMissingValuesRequestMs = now;
             missingValuesListener.run();
         }
+    }
+
+    private static boolean isPositive(Float value)
+    {
+        return value != null && value > 0;
     }
 
     private static void logLength(Zone zone, String contact, float length)
