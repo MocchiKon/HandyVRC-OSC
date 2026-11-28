@@ -20,8 +20,9 @@ import java.util.List;
 /**
  * Reads the OSC address space that another OSCQuery service (VRChat) serves over HTTP.
  * <p>
- * Only used for validating the configured avatar parameters, so every problem is handled gracefully and the
- * returned list is simply empty when the tree cannot be read.
+ * Used for validating the configured avatar parameters and for reading the values VRChat does not send over OSC
+ * on its own (SPS 3 needs them). Every problem is handled gracefully: the returned list is simply empty when the
+ * tree cannot be read.
  */
 @Slf4j
 public class OscQueryTreeClient
@@ -113,12 +114,35 @@ public class OscQueryTreeClient
             {
                 parameters.add(new OscQueryNode(path,
                         node.hasNonNull("TYPE") ? node.get("TYPE").asText() : null,
-                        node.hasNonNull("ACCESS") ? node.get("ACCESS").asInt() : null));
+                        node.hasNonNull("ACCESS") ? node.get("ACCESS").asInt() : null,
+                        firstValue(node.get("VALUE"))));
             }
             return;
         }
         contents.fields().forEachRemaining(entry ->
                 collectParameters(entry.getValue(), childPath(path, entry.getKey()), parameters));
+    }
+
+    /**
+     * @return the first entry of the VALUE array of a node (OSCQuery lists one value per OSC argument) as a number,
+     * or null when there is none or it is not a number
+     */
+    private static Float firstValue(JsonNode values)
+    {
+        JsonNode value = values != null && values.isArray() && !values.isEmpty() ? values.get(0) : values;
+        if (value == null)
+        {
+            return null;
+        }
+        if (value.isNumber())
+        {
+            return value.floatValue();
+        }
+        if (value.isBoolean())
+        {
+            return value.booleanValue() ? 1f : 0f;
+        }
+        return null;
     }
 
     private static String childPath(String parentPath, String childName)

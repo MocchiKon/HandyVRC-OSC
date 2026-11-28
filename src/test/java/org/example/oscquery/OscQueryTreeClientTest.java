@@ -115,6 +115,32 @@ class OscQueryTreeClientTest
     }
 
     @Test
+    void readsTheCurrentValuesOfParameters() throws IOException
+    {
+        JsonNode tree = new ObjectMapper().readTree("""
+                {"FULL_PATH": "/", "CONTENTS": {"avatar": {"CONTENTS": {"parameters": {"CONTENTS": {
+                  "Length": {"FULL_PATH": "/avatar/parameters/OGB/Plug/Big Plug/LengthMult2", "TYPE": "f", "ACCESS": 3, "VALUE": [18.5]},
+                  "Count": {"FULL_PATH": "/avatar/parameters/Count", "TYPE": "i", "ACCESS": 3, "VALUE": [3]},
+                  "On": {"FULL_PATH": "/avatar/parameters/On", "TYPE": "T", "ACCESS": 3, "VALUE": [true]},
+                  "Off": {"FULL_PATH": "/avatar/parameters/Off", "TYPE": "F", "ACCESS": 3, "VALUE": [false]},
+                  "Text": {"FULL_PATH": "/avatar/parameters/Text", "TYPE": "s", "ACCESS": 1, "VALUE": ["text"]},
+                  "Empty": {"FULL_PATH": "/avatar/parameters/Empty", "TYPE": "f", "ACCESS": 1, "VALUE": []},
+                  "Unknown": {"FULL_PATH": "/avatar/parameters/Unknown", "TYPE": "f", "ACCESS": 1}}}}}}}
+                """);
+
+        assertThat(OscQueryTreeClient.parseAvatarParameters(tree))
+                .extracting(OscQueryNode::path, OscQueryNode::value)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/OGB/Plug/Big Plug/LengthMult2", 18.5f),
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/Count", 3f),
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/On", 1f),
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/Off", 0f),
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/Text", null),
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/Empty", null),
+                        org.assertj.core.groups.Tuple.tuple("/avatar/parameters/Unknown", null));
+    }
+
+    @Test
     void parsesParametersWithoutFullPathFromTheirParentNode() throws IOException
     {
         JsonNode tree = new ObjectMapper().readTree("""

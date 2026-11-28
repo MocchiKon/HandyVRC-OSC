@@ -15,7 +15,8 @@ See it in action: [https://x.com/MocchiKon/status/2116869874005717483](https://x
   * **Bluetooth** on your PC (recommended)
   * **Wi-Fi**: The Handy connected to Wi-Fi
   * [Intiface Central](https://intiface.com/central/) (see [Connecting through Intiface](#connecting-through-intiface))
-* An avatar with **SPS**
+* An avatar with **SPS** ([VRCFury](https://vrcfury.com/sps/)). Avatars built with the older SPS 2 and with the
+  newer SPS 3 both work, the version is detected automatically.
 * **OSC enabled** in VRChat (Action menu → Options → OSC → Enabled)
 
 ## Getting started
@@ -62,6 +63,11 @@ let [Intiface Central](https://intiface.com/central/) handle the device:
 * **The number doesn't move:** make sure OSC is enabled in VRChat. VRChat shows a short notification when it starts
   sending data to this app (it names **HandyVRC-OSC**); if that notification never shows up, turn off **Use
   OSCQuery** on the Advanced tab, then VRChat sends to the fixed port 9001 instead.
+* **It stopped working after updating VRCFury:** VRCFury 3 (SPS 3) sends different avatar parameters. Update this app,
+  and if you use a **custom avatar parameter**, turn it off or change it to the new one (the **Logs** tab lists the
+  parameters of your avatar after you press Start).
+* **An SPS 3 avatar doesn't move the Handy:** SPS 3 needs values that VRChat only tells through OSCQuery, so OSC has
+  to be enabled in VRChat before the app is started. Loading your avatar again (or resetting it) also helps.
 * **Still nothing:** open the **Logs** tab and look for what went wrong.
 * **The Handy doesn't connect over Bluetooth:** check that Bluetooth is on and the Handy is on Firmware 4.
 * **The Handy doesn't connect over Wi-Fi:** make sure the Handy is online in the Handy app, that the **connection

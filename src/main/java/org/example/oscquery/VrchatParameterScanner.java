@@ -16,9 +16,14 @@ import java.util.function.Consumer;
  * Reads the avatar parameters that VRChat exposes through OSCQuery and logs the penetrator/orifice candidates
  * found among them, so that the configured {@code avatarParameter} can be validated without guessing.
  * <p>
+ * The parameters are also passed on with their current values every time they were read. SPS 3 needs that: VRChat
+ * only sends a parameter over OSC when it changes, and the length of a plug practically never does (see
+ * {@link org.example.processor.Sps3DepthTracker}).
+ * <p>
  * The scan runs on its own daemon thread and never touches the OSC message path: OSC values are still received and
- * processed exactly as before, and the tree is only re-read when the set of parameters changed (which happens when
- * an avatar is loaded or switched).
+ * processed exactly as before. The parameters are read again every minute, and right away when {@link #rescanSoon}
+ * is called (another avatar was loaded, or a value is missing). They are only logged and validated again when the
+ * set of parameters changed.
  */
 @Slf4j
 public class VrchatParameterScanner implements Closeable
@@ -29,6 +34,12 @@ public class VrchatParameterScanner implements Closeable
     private static final long SCAN_INTERVAL_WITHOUT_PARAMETERS_MS = 10_000;
     /** Interval used afterwards: parameters only change when another avatar is loaded. */
     private static final long SCAN_INTERVAL_WITH_PARAMETERS_MS = 60_000;
+    /**
+     * Interval and number of the scans that follow {@link #rescanSoon}. VRChat needs a moment to publish the
+     * parameters of an avatar that was just loaded, so one look is not enough.
+     */
+    private static final long FAST_SCAN_INTERVAL_MS = 1_500;
+    private static final int FAST_SCANS = 4;
     private static final String VRCHAT_SERVICE_NAME_MARKER = "vrchat";
 
     private static final String STATE_WAITING_FOR_SERVICE = "waiting-for-service";
@@ -37,6 +48,10 @@ public class VrchatParameterScanner implements Closeable
 
     private final OscQueryTreeClient treeClient;
     private final BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer;
+    private final Consumer<List<OscQueryNode>> valuesConsumer;
+    /** Guards {@link #fastScansLeft} and wakes the scan thread up. */
+    private final Object wakeUp = new Object();
+    private int fastScansLeft;
     private final Map<String, OscQueryServiceProfile> discoveredServices = new ConcurrentHashMap<>();
     private final Thread scanThread;
 
@@ -45,9 +60,11 @@ public class VrchatParameterScanner implements Closeable
     private volatile int lastReportedFingerprint;
     private String lastLoggedState = "";
 
-    private VrchatParameterScanner(BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer)
+    private VrchatParameterScanner(BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer,
+                                   Consumer<List<OscQueryNode>> valuesConsumer)
     {
         this.reportConsumer = reportConsumer;
+        this.valuesConsumer = valuesConsumer;
         this.treeClient = new OscQueryTreeClient(HTTP_TIMEOUT);
         this.scanThread = new Thread(this::scanLoop, "OSCQuery-ParameterScanner");
         this.scanThread.setDaemon(true);
@@ -58,27 +75,50 @@ public class VrchatParameterScanner implements Closeable
      *
      * @param discoverySource registers the listener that is called for every discovered OSCQuery service
      *                        (usually {@code oscQueryService::addDiscoveryListener})
+     * @param valuesConsumer  called (on the scan thread) with the avatar parameters and their current values
+     *                        every time they were read
      */
     public static VrchatParameterScanner start(Consumer<Consumer<OscQueryServiceProfile>> discoverySource,
-                                               ConfigProperties config)
+                                               ConfigProperties config, Consumer<List<OscQueryNode>> valuesConsumer)
     {
         return start(discoverySource, (profile, parameters) ->
         {
             log.info("Received {} avatar parameter(s) from the OSCQuery service '{}' - validating config against them",
                     parameters.size(), profile.name());
-            SpsParameterValidator.logReport(parameters, config.avatarParameter(), config.penetratorTipParameter(),
-                    config.spsType());
-        });
+            SpsParameterValidator.logReport(parameters, config.legacyParameters(), config.legacyTipParameters(),
+                    config.sps3Parameters());
+        }, valuesConsumer);
     }
 
     /** Visible for tests: the report consumer decides what happens with the avatar parameters that were read. */
     static VrchatParameterScanner start(Consumer<Consumer<OscQueryServiceProfile>> discoverySource,
                                         BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer)
     {
-        var scanner = new VrchatParameterScanner(reportConsumer);
+        return start(discoverySource, reportConsumer, parameters -> {});
+    }
+
+    /** Visible for tests. */
+    static VrchatParameterScanner start(Consumer<Consumer<OscQueryServiceProfile>> discoverySource,
+                                        BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer,
+                                        Consumer<List<OscQueryNode>> valuesConsumer)
+    {
+        var scanner = new VrchatParameterScanner(reportConsumer, valuesConsumer);
         discoverySource.accept(scanner::onServiceDiscovered);
         scanner.scanThread.start();
         return scanner;
+    }
+
+    /**
+     * Reads the avatar parameters again right away, and a few more times shortly after. Used when another avatar
+     * was loaded and when a value is needed that VRChat does not send on its own.
+     */
+    public void rescanSoon()
+    {
+        synchronized (wakeUp)
+        {
+            fastScansLeft = FAST_SCANS;
+            wakeUp.notifyAll();
+        }
     }
 
     @Override
@@ -91,6 +131,7 @@ public class VrchatParameterScanner implements Closeable
     private void onServiceDiscovered(OscQueryServiceProfile profile)
     {
         discoveredServices.put(profile.name(), profile);
+        rescanSoon(); // No need to wait for the next regular scan now that there is something to read
     }
 
     private void scanLoop()
@@ -105,12 +146,12 @@ public class VrchatParameterScanner implements Closeable
             {
                 log.debug("OSCQuery parameter scan failed: {}", e.getMessage());
             }
-            sleep(parametersFound ? SCAN_INTERVAL_WITH_PARAMETERS_MS : SCAN_INTERVAL_WITHOUT_PARAMETERS_MS);
+            awaitNextScan(parametersFound ? SCAN_INTERVAL_WITH_PARAMETERS_MS : SCAN_INTERVAL_WITHOUT_PARAMETERS_MS);
         }
     }
 
-    /** Visible for tests. */
-    void scanOnce()
+    /** Visible for tests. Synchronized, so that the same parameters are never reported twice. */
+    synchronized void scanOnce()
     {
         List<OscQueryServiceProfile> candidates = candidates();
         if (candidates.isEmpty())
@@ -127,6 +168,7 @@ public class VrchatParameterScanner implements Closeable
             {
                 parametersFound = true;
                 reportIfChanged(profile, parameters);
+                valuesConsumer.accept(parameters);
                 return;
             }
         }
@@ -176,11 +218,30 @@ public class VrchatParameterScanner implements Closeable
         log.info(message);
     }
 
-    private void sleep(long millis)
+    /** Waits for the next regular scan, or (shorter) for the next one requested by {@link #rescanSoon}. */
+    private void awaitNextScan(long regularIntervalMs)
     {
         try
         {
-            Thread.sleep(millis);
+            synchronized (wakeUp)
+            {
+                long deadline = System.currentTimeMillis() + regularIntervalMs;
+                while (running && fastScansLeft == 0)
+                {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0)
+                    {
+                        return;
+                    }
+                    wakeUp.wait(remaining);
+                }
+                if (fastScansLeft < FAST_SCANS)
+                {
+                    // Not the first scan after the request: give VRChat some time before looking again
+                    wakeUp.wait(FAST_SCAN_INTERVAL_MS);
+                }
+                fastScansLeft = Math.max(0, fastScansLeft - 1);
+            }
         }
         catch (InterruptedException e)
         {

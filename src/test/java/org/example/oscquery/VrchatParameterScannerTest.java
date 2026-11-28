@@ -15,6 +15,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -96,6 +98,45 @@ class VrchatParameterScannerTest
         assertThat(reports).hasSize(2);
         assertThat(reports.getLast()).extracting(OscQueryNode::path)
                 .contains("/avatar/parameters/OGB/Orf/Handjob/PenOthersNewRoot");
+    }
+
+    @Test
+    void passesTheParametersOnEveryTimeTheyWereReadAlsoWhenTheyDidNotChange() throws Exception
+    {
+        List<List<OscQueryNode>> readParameters = new CopyOnWriteArrayList<>();
+        var profile = new OscQueryServiceProfile("VRChat-Client-Test", List.of(InetAddress.getLoopbackAddress()), port);
+        scanner = VrchatParameterScanner.start(listener -> listener.accept(profile),
+                (reportedProfile, parameters) -> reports.add(parameters), readParameters::add);
+        awaitReport();
+
+        scanner.scanOnce();
+        scanner.scanOnce();
+
+        assertThat(reports).hasSize(1);
+        assertThat(readParameters).hasSizeGreaterThanOrEqualTo(3);
+    }
+
+    @Test
+    void readsTheParametersRightAwayInsteadOfWaitingForTheNextRegularScan() throws Exception
+    {
+        List<List<OscQueryNode>> readParameters = new CopyOnWriteArrayList<>();
+        var discoveryListener = new AtomicReference<Consumer<OscQueryServiceProfile>>();
+        scanner = VrchatParameterScanner.start(discoveryListener::set,
+                (reportedProfile, parameters) -> reports.add(parameters), readParameters::add);
+        // The first look found no service, so the next regular scan is seconds away
+        Thread.sleep(300);
+        assertThat(readParameters).isEmpty();
+
+        // Discovering a service asks for a rescan the same way an avatar change does
+        discoveryListener.get().accept(
+                new OscQueryServiceProfile("VRChat-Client-Test", List.of(InetAddress.getLoopbackAddress()), port));
+
+        long deadline = System.currentTimeMillis() + 2000;
+        while (readParameters.isEmpty() && System.currentTimeMillis() < deadline)
+        {
+            Thread.sleep(10);
+        }
+        assertThat(readParameters).as("parameters read after the request").isNotEmpty();
     }
 
     private void startScannerWithDiscoveredService()

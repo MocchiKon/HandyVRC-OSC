@@ -101,6 +101,8 @@ public class SettingsPanel extends JPanel
     private final ModernCheckBox customAvatarParameter = new ModernCheckBox("Use a custom avatar parameter");
     private final ModernTextField avatarParameter = new ModernTextField("", 20);
     private final WrappingText avatarParameterError = new WrappingText("", Theme.regular(12f), Theme.ERROR);
+    /** Tells which SPS 3 parameter is followed next to the (SPS 2) one in the text field. */
+    private final WrappingText avatarParameterHint = new WrappingText("", Theme.regular(12f), Theme.TEXT_MUTED);
     /** What the user typed as custom parameter, restored when the check box is checked again. */
     private String customAvatarParameterText = "";
     private final ModernSlider strokeRange = new ModernSlider(0, 100, 1, 0, 100, 5);
@@ -465,6 +467,10 @@ public class SettingsPanel extends JPanel
                 updating = wasUpdating;
             }
         }
+        // Without a custom parameter both SPS versions are listened for; the text field only has room for one
+        avatarParameterHint.setText(custom ? "" : "SPS 3 avatars are detected automatically and use "
+                + ConfigProperties.defaultSps3Parameter(config.spsType(), config.interactWith()) + " instead.");
+        avatarParameterHint.setVisible(!custom);
         String error = custom ? ConfigProperties.validateAvatarParameter(config.spsType(), config.avatarParameter()) : null;
         avatarParameterError.setText(error == null ? "" : error);
         avatarParameterError.setVisible(error != null);
@@ -962,6 +968,7 @@ public class SettingsPanel extends JPanel
         avatarParameterRow.add(Box.createVerticalStrut(8));
         avatarParameterRow.add(avatarParameter);
         avatarParameterRow.add(Box.createVerticalStrut(6));
+        avatarParameterRow.add(avatarParameterHint);
         avatarParameterRow.add(avatarParameterError);
         for (Component component : avatarParameterRow.getComponents())
         {
@@ -973,8 +980,13 @@ public class SettingsPanel extends JPanel
                         + " parameter, for example:\n"
                         + "Penetrator: " + ConfigProperties.DEFAULT_PENETRATOR_PARAMETER + "\n"
                         + "Orifice: " + ConfigProperties.DEFAULT_ORIFICE_PARAMETER + "\n"
+                        + "Penetrator (SPS 3): " + ConfigProperties.DEFAULT_SPS3_PENETRATOR_PARAMETER + "\n"
+                        + "Orifice (SPS 3): " + ConfigProperties.DEFAULT_SPS3_ORIFICE_PARAMETER + "\n"
                         + "'*' matches any name. In Orifice mode the parameter has to end with 'NewRoot', the matching"
-                        + " 'NewTip' parameter is found automatically."));
+                        + " 'NewTip' parameter is found automatically. An SPS 3 parameter has to end with 'DepthSelf'"
+                        + " or 'DepthOthers', the other parameters of that plug or socket are found automatically.\n"
+                        + "Without a custom parameter avatars built with SPS 2 and with SPS 3 both work, the version"
+                        + " is detected automatically."));
         addRow(avatar, avatarParameterRow);
         page.add(avatar);
         page.add(Box.createVerticalStrut(12));

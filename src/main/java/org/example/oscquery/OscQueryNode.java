@@ -7,9 +7,16 @@ package org.example.oscquery;
  * @param path  full OSC address of the node (for example {@code /avatar/parameters/OGB/Orf/1/PenOthersNewRoot})
  * @param type  OSC type tag reported by VRChat ({@code f} for float, {@code i} for int, ...); may be null
  * @param access OSCQuery access flags (1 = readable, 2 = writable); may be null
+ * @param value current value of the node as a number (a boolean is 1 or 0); null when VRChat did not report a
+ *              value or it is not a number
  */
-public record OscQueryNode(String path, String type, Integer access)
+public record OscQueryNode(String path, String type, Integer access, Float value)
 {
+    public OscQueryNode(String path, String type, Integer access)
+    {
+        this(path, type, access, null);
+    }
+
     /** @return whether the node can be read (its value can be queried) */
     public boolean isReadable()
     {

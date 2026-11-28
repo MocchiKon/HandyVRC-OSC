@@ -58,6 +58,82 @@ class ConfigPropertiesTest
     }
 
     @Test
+    void defaultSps3ParameterFollowsSpsTypeAndInteractWith()
+    {
+        assertThat(ConfigProperties.defaultSps3Parameter(SpsType.PENETRATOR, InteractWith.OTHERS))
+                .isEqualTo(ConfigProperties.DEFAULT_SPS3_PENETRATOR_PARAMETER)
+                .isEqualTo("/avatar/parameters/OGB/Plug/*/DepthOthers");
+        assertThat(ConfigProperties.defaultSps3Parameter(SpsType.ORIFICE, InteractWith.OTHERS))
+                .isEqualTo(ConfigProperties.DEFAULT_SPS3_ORIFICE_PARAMETER)
+                .isEqualTo("/avatar/parameters/OGB/Socket/*/DepthOthers");
+        assertThat(ConfigProperties.defaultSps3Parameter(SpsType.PENETRATOR, InteractWith.SELF))
+                .isEqualTo("/avatar/parameters/OGB/Plug/*/DepthSelf");
+        assertThat(ConfigProperties.defaultSps3Parameter(SpsType.ORIFICE, InteractWith.BOTH))
+                .isEqualTo("/avatar/parameters/OGB/Socket/*/{DepthSelf,DepthOthers}");
+    }
+
+    @Test
+    void withoutACustomParameterBothSpsVersionsAreListenedFor()
+    {
+        var penetrator = ConfigProperties.defaults();
+        assertThat(penetrator.legacyParameters()).containsExactly("/avatar/parameters/OGB/Pen/*/PenOthers");
+        assertThat(penetrator.legacyTipParameters()).isEmpty();
+        assertThat(penetrator.sps3Parameters()).containsExactly("/avatar/parameters/OGB/Plug/*/DepthOthers");
+
+        var orifice = penetrator.toBuilder()
+                .spsType(SpsType.ORIFICE)
+                .interactWith(InteractWith.BOTH)
+                .avatarParameter(ConfigProperties.defaultAvatarParameter(SpsType.ORIFICE, InteractWith.BOTH))
+                .build();
+        assertThat(orifice.legacyParameters()).containsExactly("/avatar/parameters/OGB/Orf/*/{PenSelf,PenOthers}NewRoot");
+        assertThat(orifice.legacyTipParameters()).containsExactly("/avatar/parameters/OGB/Orf/*/{PenSelf,PenOthers}NewTip");
+        assertThat(orifice.sps3Parameters()).containsExactly(
+                "/avatar/parameters/OGB/Socket/*/DepthSelf", "/avatar/parameters/OGB/Socket/*/DepthOthers");
+    }
+
+    @Test
+    void customParameterDecidesWhichSpsVersionIsListenedFor()
+    {
+        var sps2 = custom(SpsType.PENETRATOR, "/avatar/parameters/OGB/Pen/Mine/PenOthers");
+        assertThat(sps2.legacyParameters()).containsExactly("/avatar/parameters/OGB/Pen/Mine/PenOthers");
+        assertThat(sps2.sps3Parameters()).isEmpty();
+
+        var sps3 = custom(SpsType.ORIFICE, "/avatar/parameters/OGB/Socket/Mine/{DepthSelf,DepthOthers}");
+        assertThat(sps3.legacyParameters()).isEmpty();
+        assertThat(sps3.legacyTipParameters()).isEmpty();
+        assertThat(sps3.sps3Parameters()).containsExactly(
+                "/avatar/parameters/OGB/Socket/Mine/DepthSelf", "/avatar/parameters/OGB/Socket/Mine/DepthOthers");
+        assertThat(sps3.validate()).isNull();
+
+        var both = custom(SpsType.PENETRATOR, "/avatar/parameters/OGB/{Pen/Mine/PenOthers,Plug/Mine/DepthOthers}");
+        assertThat(both.legacyParameters()).containsExactly("/avatar/parameters/OGB/Pen/Mine/PenOthers");
+        assertThat(both.sps3Parameters()).containsExactly("/avatar/parameters/OGB/Plug/Mine/DepthOthers");
+        assertThat(both.validate()).isNull();
+    }
+
+    @Test
+    void sps3ParameterHasToNameADepthContact()
+    {
+        assertThat(ConfigProperties.validateAvatarParameter(SpsType.PENETRATOR,
+                "/avatar/parameters/OGB/Plug/*/DepthOthers")).isNull();
+        assertThat(ConfigProperties.validateAvatarParameter(SpsType.ORIFICE,
+                "/avatar/parameters/OGB/Socket/*/Depth*")).isNull();
+        assertThat(ConfigProperties.validateAvatarParameter(SpsType.PENETRATOR,
+                "/avatar/parameters/OGB/Plug/*/DepthOthers_PointSeparation")).contains("DepthOthers");
+        assertThat(ConfigProperties.validateAvatarParameter(SpsType.ORIFICE,
+                "/avatar/parameters/OGB/Socket/*/TouchOthers")).contains("DepthOthers");
+    }
+
+    private static ConfigProperties custom(SpsType spsType, String avatarParameter)
+    {
+        return ConfigProperties.defaults().toBuilder()
+                .spsType(spsType)
+                .avatarParameter(avatarParameter)
+                .customAvatarParameter(true)
+                .build();
+    }
+
+    @Test
     void emptyAvatarParameterIsInvalid()
     {
         assertThat(ConfigProperties.validateAvatarParameter(SpsType.PENETRATOR, " ")).isNotNull();
