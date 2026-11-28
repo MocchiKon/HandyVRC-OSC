@@ -15,7 +15,7 @@ See it in action: [https://x.com/MocchiKon/status/2116869874005717483](https://x
   * **Bluetooth** on your PC (recommended)
   * **Wi-Fi**: The Handy connected to Wi-Fi
   * [Intiface Central](https://intiface.com/central/) (see [Connecting through Intiface](#connecting-through-intiface))
-* An avatar with **SPS**. Tested using ([VRCFury](https://vrcfury.com/sps/)) 1.1522 (:warning:App might not work with newer versions). Avatars built with SPS 2 and SPS 3 both work.
+* An avatar with **SPS**. Tested using ([VRCFury](https://vrcfury.com/sps/)) 1.1522 (⚠️App might not work with newer versions). Avatars built with SPS 2 and SPS 3 both work.
 * **OSC enabled** in VRChat (Action menu → Options → OSC → Enabled)
 
 ## Getting started
