@@ -2,8 +2,8 @@ package org.example.oscquery;
 
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.processor.SpsType;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
@@ -17,17 +17,26 @@ public final class SpsParameterValidator
 {
     /** Upper limit for the extra list of SPS-like parameters, just to keep the log readable. */
     private static final int MAX_OTHER_PARAMETERS_LOGGED = 50;
+    /** Added by VRCFury (SPS 3) to avatars that were built with haptics turned off. */
+    private static final String HAPTICS_DISABLED_PARAMETER = "/avatar/parameters/OGB/HapticsDisabled";
+    private static final String LEGACY_PARAMETER = "avatarParameter (SPS 2)";
+    private static final String TIP_PARAMETER = "tip parameter (SPS 2, derived from avatarParameter)";
 
     /**
      * Logs all penetrator/orifice candidates found in the OSC namespace of VRChat and validates the configured
      * parameters against them.
+     * <p>
+     * The app listens for the parameters of SPS 2 and of SPS 3 at the same time, while an avatar only has the ones
+     * of the version it was built with. Parameters that match nothing are therefore only a problem when none of
+     * the configured parameters match.
      *
-     * @param parameters      all nodes VRChat exposes below {@code /avatar/parameters}
-     * @param rootParameter   configured {@code avatarParameter} (may contain OSC wildcards)
-     * @param tipParameter    tip parameter derived from {@code avatarParameter} (only used for ORIFICE, may be null)
-     * @param spsType         configured SPS type
+     * @param parameters        all nodes VRChat exposes below {@code /avatar/parameters}
+     * @param legacyParameters  SPS 2 parameters the app listens for (may contain OSC wildcards)
+     * @param tipParameters     tip parameters derived from {@code legacyParameters} (ORIFICE only, empty otherwise)
+     * @param sps3Parameters    SPS 3 depth contacts the app follows (may contain OSC wildcards)
      */
-    public static void logReport(Collection<OscQueryNode> parameters, String rootParameter, String tipParameter, SpsType spsType)
+    public static void logReport(Collection<OscQueryNode> parameters, List<String> legacyParameters,
+                                 List<String> tipParameters, List<String> sps3Parameters)
     {
         if (parameters.isEmpty())
         {
@@ -37,7 +46,12 @@ public final class SpsParameterValidator
 
         SpsParameterDetector.Detection detection = SpsParameterDetector.detect(parameters);
         log.info(buildCandidatesReport(parameters.size(), detection));
-        logValidation(parameters, rootParameter, spsType == SpsType.ORIFICE ? tipParameter : null);
+        if (parameters.stream().anyMatch(parameter -> HAPTICS_DISABLED_PARAMETER.equals(parameter.path())))
+        {
+            log.warn("This avatar has the parameter OGB/HapticsDisabled: it was built with haptics turned off in"
+                    + " VRCFury, so it does not send the SPS parameters this app needs.");
+        }
+        logValidation(parameters, legacyParameters, tipParameters, sps3Parameters);
     }
 
     private static String buildCandidatesReport(int parameterCount, SpsParameterDetector.Detection detection)
@@ -45,10 +59,46 @@ public final class SpsParameterValidator
         StringBuilder report = new StringBuilder();
         report.append("SPS parameter candidates reported by VRChat OSCQuery (%d avatar parameter(s) in total):"
                 .formatted(parameterCount));
-        appendOrificeCandidates(report, detection);
-        appendPenetratorCandidates(report, detection);
+        report.append("\n  SPS version of the avatar: ").append(describeVersion(detection));
+        appendSps3Candidates(report, "PENETRATOR candidates of SPS 3 (depth contacts of plugs)", detection.sps3PlugContacts());
+        appendSps3Candidates(report, "ORIFICE candidates of SPS 3 (depth contacts of sockets)", detection.sps3SocketContacts());
+        if (detection.hasLegacySps() || !detection.hasSps3())
+        {
+            appendOrificeCandidates(report, detection);
+            appendPenetratorCandidates(report, detection);
+        }
         appendOtherCandidates(report, detection);
         return report.toString();
+    }
+
+    private static String describeVersion(SpsParameterDetector.Detection detection)
+    {
+        if (detection.hasSps3() && detection.hasLegacySps())
+        {
+            return "SPS 3 (OGB/Plug, OGB/Socket) and SPS 2 (OGB/Pen, OGB/Orf) parameters found, both are used";
+        }
+        if (detection.hasSps3())
+        {
+            return "SPS 3 (OGB/Plug, OGB/Socket)";
+        }
+        if (detection.hasLegacySps())
+        {
+            return "SPS 2 (OGB/Pen, OGB/Orf)";
+        }
+        return "no SPS parameters found";
+    }
+
+    private static void appendSps3Candidates(StringBuilder report, String title, List<String> contacts)
+    {
+        if (contacts.isEmpty())
+        {
+            return;
+        }
+        report.append("\n  ").append(title).append(':');
+        for (String contact : contacts)
+        {
+            report.append("\n    ").append(contact);
+        }
     }
 
     private static void appendOrificeCandidates(StringBuilder report, SpsParameterDetector.Detection detection)
@@ -106,26 +156,50 @@ public final class SpsParameterValidator
         }
     }
 
-    private static void logValidation(Collection<OscQueryNode> parameters, String rootParameter, String tipParameter)
+    private static void logValidation(Collection<OscQueryNode> parameters, List<String> legacyParameters,
+                                      List<String> tipParameters, List<String> sps3Parameters)
     {
         log.info("Validating configured avatar parameters against the OSCQuery namespace of VRChat:");
-        logMatchedParameter("avatarParameter", rootParameter, parameters);
-        if (tipParameter != null)
+        List<ConfiguredParameter> configured = new ArrayList<>();
+        legacyParameters.forEach(pattern -> configured.add(new ConfiguredParameter(LEGACY_PARAMETER, pattern)));
+        tipParameters.forEach(pattern -> configured.add(new ConfiguredParameter(TIP_PARAMETER, pattern)));
+        sps3Parameters.forEach(pattern -> configured.add(new ConfiguredParameter("depth contact (SPS 3)", pattern)));
+
+        boolean anyMatch = false;
+        boolean legacyMatch = false;
+        List<ConfiguredParameter> unmatched = new ArrayList<>();
+        for (ConfiguredParameter parameter : configured)
         {
-            logMatchedParameter("tip parameter (derived from avatarParameter)", tipParameter, parameters);
+            List<OscQueryNode> matches = SpsParameterDetector.matchingNodes(parameter.pattern(), parameters);
+            if (matches.isEmpty())
+            {
+                unmatched.add(parameter);
+                continue;
+            }
+            anyMatch = true;
+            legacyMatch |= parameter.name().equals(LEGACY_PARAMETER);
+            logMatches(parameter, matches);
+        }
+        for (ConfiguredParameter parameter : unmatched)
+        {
+            // A tip parameter is needed whenever its root parameter is there
+            boolean needed = !anyMatch || legacyMatch && parameter.name().equals(TIP_PARAMETER);
+            if (needed)
+            {
+                log.warn("  {} '{}' does NOT match any parameter exposed by VRChat right now! Check 'SPS type' and"
+                                + " the avatar parameter in the settings, and the candidates logged above.",
+                        parameter.name(), parameter.pattern());
+            }
+            else
+            {
+                log.info("  {} '{}' is not used by this avatar", parameter.name(), parameter.pattern());
+            }
         }
     }
 
-    private static void logMatchedParameter(String propertyName, String pattern, Collection<OscQueryNode> parameters)
+    private static void logMatches(ConfiguredParameter parameter, List<OscQueryNode> matches)
     {
-        List<OscQueryNode> matches = SpsParameterDetector.matchingNodes(pattern, parameters);
-        if (matches.isEmpty())
-        {
-            log.warn("  {} '{}' does NOT match any parameter exposed by VRChat right now! Check the avatar"
-                    + " parameter in the settings and the candidates logged above.", propertyName, pattern);
-            return;
-        }
-        log.info("  {} '{}' matches {} parameter(s):", propertyName, pattern, matches.size());
+        log.info("  {} '{}' matches {} parameter(s):", parameter.name(), parameter.pattern(), matches.size());
         for (OscQueryNode match : matches)
         {
             log.info("    {}", match.describe());
@@ -135,5 +209,10 @@ public final class SpsParameterValidator
                         match.path());
             }
         }
+    }
+
+    /** A parameter (pattern) the app listens for, with the name it is called in the log. */
+    private record ConfiguredParameter(String name, String pattern)
+    {
     }
 }

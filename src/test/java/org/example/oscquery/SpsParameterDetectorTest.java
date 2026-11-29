@@ -54,6 +54,36 @@ class SpsParameterDetectorTest
     }
 
     @Test
+    void detectsTheDepthContactsOfSps3PlugsAndSockets()
+    {
+        var detection = SpsParameterDetector.detect(List.of(
+                node("/avatar/parameters/OGB/Plug/Big Plug/DepthOthers"),
+                node("/avatar/parameters/OGB/Plug/Big Plug/DepthOthers_PointSeparation"),
+                node("/avatar/parameters/OGB/Plug/Big Plug/DepthSelf"),
+                node("/avatar/parameters/OGB/Plug/Big Plug/LengthMult1"),
+                node("/avatar/parameters/OGB/Plug/Big Plug/TouchOthers"),
+                node("/avatar/parameters/OGB/Socket/Front/DepthOthers"),
+                node("/avatar/parameters/OGB/Socket/Front/DepthOthers_CollisionTag_SPS/Plug/_public"),
+                node("/avatar/parameters/OGB/Socket/Front/DepthRadius")));
+
+        assertThat(detection.sps3PlugContacts()).containsExactly(
+                "/avatar/parameters/OGB/Plug/Big Plug/DepthOthers", "/avatar/parameters/OGB/Plug/Big Plug/DepthSelf");
+        assertThat(detection.sps3SocketContacts()).containsExactly("/avatar/parameters/OGB/Socket/Front/DepthOthers");
+        assertThat(detection.hasSps3()).isTrue();
+        assertThat(detection.hasLegacySps()).isFalse();
+        assertThat(detection.otherSpsParameters()).isEmpty();
+    }
+
+    @Test
+    void sps2AvatarHasNoSps3Candidates()
+    {
+        var detection = SpsParameterDetector.detect(List.of(node(PENETRATOR), node(ORIFICE_ROOT), node(ORIFICE_TIP)));
+
+        assertThat(detection.hasSps3()).isFalse();
+        assertThat(detection.hasLegacySps()).isTrue();
+    }
+
+    @Test
     void detectionIsEmptyWhenNoSpsParametersExist()
     {
         var detection = SpsParameterDetector.detect(List.of(node("/avatar/parameters/MuteSelf"), node("/avatar/parameters/Voice")));

@@ -25,6 +25,25 @@ final class OscTestPackets
         return toByteArray(buffer);
     }
 
+    /** @return a raw OSC message with a single boolean argument, which OSC stores in the type tag alone */
+    static byte[] message(String address, boolean value)
+    {
+        ByteBuffer buffer = ByteBuffer.allocate(512);
+        putString(buffer, address);
+        putString(buffer, value ? ",T" : ",F");
+        return toByteArray(buffer);
+    }
+
+    /** @return a raw OSC message with a single string argument */
+    static byte[] message(String address, String value)
+    {
+        ByteBuffer buffer = ByteBuffer.allocate(512);
+        putString(buffer, address);
+        putString(buffer, ",s");
+        putString(buffer, value);
+        return toByteArray(buffer);
+    }
+
     /** @return a raw OSC bundle containing the given raw messages */
     static byte[] bundle(byte[]... messages)
     {

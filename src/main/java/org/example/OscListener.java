@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 @Slf4j
 public class OscListener
@@ -51,6 +52,25 @@ public class OscListener
     {
         List<OscAddressPattern> patterns = addressPatterns.stream().map(OscAddressPattern::new).toList();
         var listener = new PacketListener(patterns, valuesConsumer);
+        oscListener.addPacketListener(listener);
+        return () -> oscListener.removePacketListener(listener);
+    }
+
+    /**
+     * Registers a listener that is called once for every received OSC packet (either a single message or a whole
+     * bundle) with the first argument of all messages in that packet whose address is accepted by
+     * {@code addressFilter}, keyed by their address.
+     * <p>
+     * Unlike {@link #registerPacketListener} this tells the parameters of several plugs or sockets apart and also
+     * delivers arguments that are not numbers (booleans, or the avatar ID of {@code /avatar/change}). Characters
+     * the OSC specification forbids are replaced in the addresses (see {@link OscAddressSanitizer}). Packets
+     * without an accepted message do not call the listener at all.
+     *
+     * @return unregisters the listener when run
+     */
+    public Runnable registerMessageListener(Predicate<String> addressFilter, Consumer<Map<String, Object>> argumentsConsumer)
+    {
+        var listener = new MessageListener(addressFilter, argumentsConsumer);
         oscListener.addPacketListener(listener);
         return () -> oscListener.removePacketListener(listener);
     }
@@ -145,6 +165,55 @@ public class OscListener
                 return null;
             }
             return number.floatValue();
+        }
+    }
+
+    @RequiredArgsConstructor
+    private static class MessageListener implements OSCPacketListener
+    {
+        private final Predicate<String> addressFilter;
+        private final Consumer<Map<String, Object>> argumentsConsumer;
+
+        @Override
+        public void handlePacket(OSCPacketEvent event)
+        {
+            try
+            {
+                Map<String, Object> arguments = new LinkedHashMap<>();
+                collectArguments(event.getPacket(), arguments);
+                if (!arguments.isEmpty())
+                {
+                    argumentsConsumer.accept(arguments);
+                }
+            }
+            catch (Exception e)
+            {
+                // Never let an exception escape, otherwise the OSC listening thread would die
+                log.error("Exception during OSC message handling!", e);
+            }
+        }
+
+        @Override
+        public void handleBadData(OSCBadDataEvent event)
+        {
+            // Reported by the packet listener of the configured avatar parameter already
+        }
+
+        private void collectArguments(OSCPacket packet, Map<String, Object> arguments)
+        {
+            if (packet instanceof OSCBundle bundle)
+            {
+                for (OSCPacket packetInBundle : bundle.getPackets())
+                {
+                    collectArguments(packetInBundle, arguments);
+                }
+                return;
+            }
+            if (packet instanceof OSCMessage message && !message.getArguments().isEmpty()
+                    && message.getArguments().getFirst() != null && addressFilter.test(message.getAddress()))
+            {
+                arguments.put(message.getAddress(), message.getArguments().getFirst());
+            }
         }
     }
 }

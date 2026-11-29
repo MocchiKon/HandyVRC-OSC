@@ -3,6 +3,7 @@ package org.example.gui;
 import ch.qos.logback.classic.Level;
 import lombok.extern.slf4j.Slf4j;
 import org.example.AppController;
+import org.example.AppExit;
 import org.example.config.ConfigLoader;
 import org.example.config.ConfigProperties;
 import org.example.processor.SpsType;
@@ -548,7 +549,7 @@ public class MainWindow
         Thread exitThread = new Thread(() ->
         {
             controller.close();
-            System.exit(0);
+            AppExit.exit(0);
         }, "exit");
         exitThread.start();
     }

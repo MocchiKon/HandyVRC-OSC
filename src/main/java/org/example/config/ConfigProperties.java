@@ -1,13 +1,19 @@
 package org.example.config;
 
 import lombok.Builder;
+import org.example.OscAddressPattern;
 import org.example.processor.HdspSmoothedParameterProcessor;
 import org.example.processor.ParameterProcessorType;
+import org.example.processor.Sps3DepthTracker;
 import org.example.processor.SpsType;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Settings of the app. They are edited in the GUI and stored in app.properties (see {@link ConfigLoader}).
@@ -80,6 +86,9 @@ public record ConfigProperties(
 {
     public static final String DEFAULT_PENETRATOR_PARAMETER = "/avatar/parameters/OGB/Pen/*/PenOthers";
     public static final String DEFAULT_ORIFICE_PARAMETER = "/avatar/parameters/OGB/Orf/*/PenOthersNewRoot";
+    /** SPS 3 (VRCFury) renamed the penetrator to plug and the orifice to socket, and sends other parameters. */
+    public static final String DEFAULT_SPS3_PENETRATOR_PARAMETER = Sps3DepthTracker.PLUG_PREFIX + "*/DepthOthers";
+    public static final String DEFAULT_SPS3_ORIFICE_PARAMETER = Sps3DepthTracker.SOCKET_PREFIX + "*/DepthOthers";
     public static final float DEFAULT_FULLY_PENETRATED_AT_VALUE = 85f;
     public static final int DEFAULT_LISTEN_ON_PORT = 9001;
     public static final int DEFAULT_MINIMAL_VALUE_CHANGE = 3;
@@ -149,6 +158,79 @@ public record ConfigProperties(
     }
 
     /**
+     * @return the SPS 3 depth contact followed unless a custom parameter is set, for example
+     * '/avatar/parameters/OGB/Plug/*&#47;DepthSelf' (PENETRATOR, SELF) or
+     * '/avatar/parameters/OGB/Socket/*&#47;{DepthSelf,DepthOthers}' (ORIFICE, BOTH)
+     */
+    public static String defaultSps3Parameter(SpsType spsType, InteractWith interactWith)
+    {
+        InteractWith who = interactWith == null ? InteractWith.OTHERS : interactWith;
+        return (spsType == SpsType.ORIFICE ? Sps3DepthTracker.SOCKET_PREFIX : Sps3DepthTracker.PLUG_PREFIX)
+                + "*/" + who.sps3ContactName();
+    }
+
+    /**
+     * The SPS 2 parameters this app listens for: the avatar parameter without the SPS 3 depth contacts a custom
+     * parameter may name next to them (as curly brace alternatives).
+     * <p>
+     * An avatar has either the parameters of SPS 2 or the ones of SPS 3 (see {@link #sps3Parameters()}), and
+     * their addresses differ, so the app listens for both and the user does not have to tell which version the
+     * avatar was built with.
+     */
+    public List<String> legacyParameters()
+    {
+        if (avatarParameter == null || avatarParameter.isBlank())
+        {
+            return List.of();
+        }
+        List<String> alternatives = OscAddressPattern.expandAlternatives(avatarParameter);
+        if (alternatives.stream().noneMatch(Sps3DepthTracker::isSps3Address))
+        {
+            return List.of(avatarParameter); // Kept as one pattern, exactly as it was entered
+        }
+        return alternatives.stream().filter(alternative -> !Sps3DepthTracker.isSps3Address(alternative)).toList();
+    }
+
+    /**
+     * The SPS 3 depth contacts this app follows: the ones named by a custom avatar parameter, or the default for
+     * spsType and interactWith when the avatar parameter is not customized.
+     */
+    public List<String> sps3Parameters()
+    {
+        Set<String> parameters = new LinkedHashSet<>();
+        if (avatarParameter != null && !avatarParameter.isBlank())
+        {
+            OscAddressPattern.expandAlternatives(avatarParameter).stream()
+                    .filter(Sps3DepthTracker::isSps3Address)
+                    .forEach(parameters::add);
+        }
+        if (!customAvatarParameter)
+        {
+            parameters.addAll(OscAddressPattern.expandAlternatives(defaultSps3Parameter(spsType, interactWith)));
+        }
+        return List.copyOf(parameters);
+    }
+
+    /**
+     * @return the tip parameters of {@link #legacyParameters()}, in the same order (ORIFICE only, empty otherwise
+     * and when they cannot be derived)
+     */
+    public List<String> legacyTipParameters()
+    {
+        List<String> tipParameters = new ArrayList<>();
+        for (String rootParameter : legacyParameters())
+        {
+            String tipParameter = penetratorTipParameter(spsType, rootParameter);
+            if (tipParameter == null)
+            {
+                return List.of();
+            }
+            tipParameters.add(tipParameter);
+        }
+        return tipParameters;
+    }
+
+    /**
      * OSC parameter that carries the tip proximity used to auto-detect the penetrator length (ORIFICE only). It is
      * derived from the root parameter by replacing its 'NewRoot' suffix with 'NewTip' (for example
      * '/avatar/parameters/OGB/Orf/&lt;socket&gt;/PenOthersNewRoot' becomes
@@ -179,13 +261,33 @@ public record ConfigProperties(
         {
             return "The avatar parameter is empty.";
         }
-        if (spsType == SpsType.ORIFICE && penetratorTipParameter(spsType, avatarParameter) == null)
+        for (String alternative : OscAddressPattern.expandAlternatives(avatarParameter))
         {
-            return "In Orifice mode the avatar parameter has to end with 'NewRoot' (for example "
-                    + DEFAULT_ORIFICE_PARAMETER + "), the matching 'NewTip' parameter is used to detect the"
-                    + " penetrator length.";
+            if (Sps3DepthTracker.isSps3Address(alternative))
+            {
+                if (!namesSps3DepthContact(alternative))
+                {
+                    return "An SPS 3 avatar parameter has to end with 'DepthSelf' or 'DepthOthers' (for example "
+                            + defaultSps3Parameter(spsType, InteractWith.OTHERS) + "), the other parameters of that"
+                            + " plug or socket are found automatically.";
+                }
+            }
+            else if (spsType == SpsType.ORIFICE && penetratorTipParameter(spsType, alternative) == null)
+            {
+                return "In Orifice mode the avatar parameter has to end with 'NewRoot' (for example "
+                        + DEFAULT_ORIFICE_PARAMETER + "), the matching 'NewTip' parameter is used to detect the"
+                        + " penetrator length. With SPS 3 it has to end with 'DepthSelf' or 'DepthOthers' (for"
+                        + " example " + DEFAULT_SPS3_ORIFICE_PARAMETER + ").";
+            }
         }
         return null;
+    }
+
+    /** @return whether the last part of the SPS 3 pattern matches one of the two depth contacts */
+    private static boolean namesSps3DepthContact(String pattern)
+    {
+        var lastPart = new OscAddressPattern(pattern.substring(pattern.lastIndexOf('/')));
+        return lastPart.matches("/" + Sps3DepthTracker.DEPTH_SELF) || lastPart.matches("/" + Sps3DepthTracker.DEPTH_OTHERS);
     }
 
     /**

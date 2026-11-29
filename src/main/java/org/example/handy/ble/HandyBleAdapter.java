@@ -35,6 +35,9 @@ public class HandyBleAdapter implements RpcTransport
 
     private static final HexFormat HEX = HexFormat.of();
 
+    /** Set once the Bluetooth library searched for or connected a device, see {@link #wasUsed()}. */
+    private static volatile boolean used;
+
     private volatile Peripheral handy;
     private final BlockingQueue<byte[]> rxQueue = new LinkedBlockingQueue<>();
     /** The first message of a connection is logged at INFO, so that a log shows whether the device answered at all. */
@@ -53,6 +56,7 @@ public class HandyBleAdapter implements RpcTransport
      */
     public void connect(long scanTimeoutMs)
     {
+        used = true;
         List<Adapter> adapters = Adapter.getAdapters();
         log.info("Available Bluetooth adapters: {}", adapters.size());
         if (adapters.isEmpty())
@@ -133,6 +137,15 @@ public class HandyBleAdapter implements RpcTransport
     public static boolean isBluetoothEnabled()
     {
         return Adapter.isBluetoothEnabled();
+    }
+
+    /**
+     * @return whether the Bluetooth library was used to search for (or connect) a device in this run. On Windows
+     * the process does not end on its own afterwards, see {@link org.example.AppExit}.
+     */
+    public static boolean wasUsed()
+    {
+        return used;
     }
 
     private boolean isHandy(Peripheral peripheral)

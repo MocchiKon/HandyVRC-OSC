@@ -214,9 +214,13 @@ public class ConfigLoader
         entry(out, "processingAlgorithm", config.processingAlgorithm(),
                 "HDSP_SMOOTHED (shown as 'Smoothed', default) or HDSP (shown as 'Direct').");
         entry(out, "avatarParameter", config.customAvatarParameter() ? config.avatarParameter() : "",
-                "Custom avatar parameter. Blank uses the default for spsType and interactWith, for example:",
+                "Custom avatar parameter. Blank uses the default for spsType and interactWith and works with avatars",
+                "built with SPS 2 and with SPS 3 (the version is detected automatically), for example:",
                 "PENETRATOR - " + ConfigProperties.DEFAULT_PENETRATOR_PARAMETER,
-                "ORIFICE    - " + ConfigProperties.DEFAULT_ORIFICE_PARAMETER + " (has to end with 'NewRoot')");
+                "ORIFICE    - " + ConfigProperties.DEFAULT_ORIFICE_PARAMETER + " (has to end with 'NewRoot')",
+                "PENETRATOR (SPS 3) - " + ConfigProperties.DEFAULT_SPS3_PENETRATOR_PARAMETER,
+                "ORIFICE (SPS 3)    - " + ConfigProperties.DEFAULT_SPS3_ORIFICE_PARAMETER
+                        + " (has to end with 'DepthSelf' or 'DepthOthers')");
         entry(out, "sliderMin", config.sliderMin(), "Bottom of the stroke the device uses (0.0 - 1.0).");
         entry(out, "sliderMax", config.sliderMax(), "Top of the stroke the device uses (0.0 - 1.0).");
         entry(out, "fullyPenetratedAtValue", config.fullyPenetratedAtValue(),

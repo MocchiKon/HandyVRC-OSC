@@ -45,7 +45,7 @@ public class OscAddressPattern
      * '/x/{PenSelf,PenOthers}NewRoot' becomes '/x/PenSelfNewRoot' and '/x/PenOthersNewRoot'. A '{' without a
      * closing '}' is kept as it is.
      */
-    static List<String> expandAlternatives(String pattern)
+    public static List<String> expandAlternatives(String pattern)
     {
         int open = pattern == null ? -1 : pattern.indexOf('{');
         int close = open < 0 ? -1 : pattern.indexOf('}', open);

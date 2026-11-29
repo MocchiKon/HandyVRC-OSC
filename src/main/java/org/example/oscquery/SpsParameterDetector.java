@@ -2,6 +2,7 @@ package org.example.oscquery;
 
 import lombok.NoArgsConstructor;
 import org.example.OscAddressPattern;
+import org.example.processor.Sps3DepthTracker;
 
 import java.util.*;
 import java.util.regex.Pattern;
@@ -17,6 +18,9 @@ import java.util.regex.Pattern;
  *     uses in ORIFICE mode, the tip is needed to auto-detect the penetrator length.</li>
  *     <li><b>penetrator</b> candidates: penetration amount parameters ({@code PenOthers} / {@code PenSelf},
  *     for example {@code /avatar/parameters/OGB/Pen/1/PenOthers}) used in PENETRATOR mode.</li>
+ *     <li><b>SPS 3</b> candidates: the depth contacts of plugs (PENETRATOR) and sockets (ORIFICE), for example
+ *     {@code /avatar/parameters/OGB/Plug/1/DepthOthers}. An avatar built with SPS 3 has these instead of the
+ *     two kinds above.</li>
  * </ul>
  */
 @NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
@@ -27,6 +31,8 @@ public final class SpsParameterDetector
 
     /** Penetration amount parameters of the SPS penetrator (PenOthers = other people, PenSelf = self test). */
     private static final Pattern PENETRATOR_PARAMETER = Pattern.compile(".*/(PenOthers|PenSelf)$");
+    /** Depth contacts of the plugs and sockets of SPS 3, which replaced the parameters above. */
+    private static final Pattern SPS3_DEPTH_CONTACT = Pattern.compile(".*/OGB/(Plug|Socket)/[^/]+/Depth(Self|Others)$");
     /** Parameters that look SPS related but are neither a proximity pair nor a penetration amount. */
     private static final Pattern OTHER_SPS_PARAMETER = Pattern.compile("(?i).*(pen|orf|sps).*");
 
@@ -65,10 +71,21 @@ public final class SpsParameterDetector
 
         List<String> penetratorParameters = new ArrayList<>();
         List<String> otherSpsParameters = new ArrayList<>();
+        List<String> sps3PlugContacts = new ArrayList<>();
+        List<String> sps3SocketContacts = new ArrayList<>();
         for (String path : paths)
         {
             if (isOrificeParameter(path))
             {
+                continue;
+            }
+            if (Sps3DepthTracker.isSps3Address(path))
+            {
+                // The other parameters of a plug or socket only matter together with its depth contacts
+                if (SPS3_DEPTH_CONTACT.matcher(path).matches())
+                {
+                    (path.startsWith(Sps3DepthTracker.PLUG_PREFIX) ? sps3PlugContacts : sps3SocketContacts).add(path);
+                }
                 continue;
             }
             if (PENETRATOR_PARAMETER.matcher(path).matches())
@@ -80,7 +97,8 @@ public final class SpsParameterDetector
                 otherSpsParameters.add(path);
             }
         }
-        return new Detection(orificePairs, incompleteOrificeParameters, penetratorParameters, otherSpsParameters);
+        return new Detection(orificePairs, incompleteOrificeParameters, penetratorParameters, otherSpsParameters,
+                sps3PlugContacts, sps3SocketContacts);
     }
 
     /**
@@ -131,17 +149,34 @@ public final class SpsParameterDetector
      * @param incompleteOrificeParameters  {@code *NewRoot} or {@code *NewTip} parameters without their counterpart
      * @param penetratorParameters         penetration amount parameters, which are the PENETRATOR candidates
      * @param otherSpsParameters           parameters that look SPS related but did not match either category
+     * @param sps3PlugContacts             depth contacts of SPS 3 plugs, which are the PENETRATOR candidates of SPS 3
+     * @param sps3SocketContacts           depth contacts of SPS 3 sockets, which are the ORIFICE candidates of SPS 3
      */
     public record Detection(
             List<PenetratorPair> orificePairs,
             List<String> incompleteOrificeParameters,
             List<String> penetratorParameters,
-            List<String> otherSpsParameters)
+            List<String> otherSpsParameters,
+            List<String> sps3PlugContacts,
+            List<String> sps3SocketContacts)
     {
         public boolean isEmpty()
         {
             return orificePairs.isEmpty() && incompleteOrificeParameters.isEmpty()
-                    && penetratorParameters.isEmpty() && otherSpsParameters.isEmpty();
+                    && penetratorParameters.isEmpty() && otherSpsParameters.isEmpty()
+                    && sps3PlugContacts.isEmpty() && sps3SocketContacts.isEmpty();
+        }
+
+        /** @return whether the avatar has plugs or sockets of SPS 3 */
+        public boolean hasSps3()
+        {
+            return !sps3PlugContacts.isEmpty() || !sps3SocketContacts.isEmpty();
+        }
+
+        /** @return whether the avatar has penetrators or orifices of SPS 2 */
+        public boolean hasLegacySps()
+        {
+            return !orificePairs.isEmpty() || !incompleteOrificeParameters.isEmpty() || !penetratorParameters.isEmpty();
         }
     }
 }

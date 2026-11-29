@@ -100,6 +100,25 @@ public class OscQueryService implements Closeable
     }
 
     /**
+     * Only looks for the OSCQuery services of other applications (VRChat), without announcing this app. Used when
+     * OSCQuery is turned off in the settings: VRChat then sends to the configured port, but the avatar parameters
+     * it exposes can still be read (SPS 3 needs their values, see {@link VrchatParameterScanner}).
+     *
+     * @return the running service, or null when the mDNS client cannot be started
+     */
+    public static OscQueryService startDiscoveryOnly()
+    {
+        JmDNS jmDns = startDiscoveryClient(findLocalAddress());
+        if (jmDns == null)
+        {
+            return null;
+        }
+        var service = new OscQueryService(jmDns, null, null, SERVICE_NAME);
+        service.startDiscovery();
+        return service;
+    }
+
+    /**
      * @return the mDNS client that looks for VRChat's own OSCQuery service, or null when it cannot be started
      */
     private static JmDNS startDiscoveryClient(InetAddress address)
@@ -142,10 +161,17 @@ public class OscQueryService implements Closeable
         }
         closed = true;
         // Says goodbye to the network instead of leaving a stale service behind, then stops the announcements
-        advertisement.close();
+        // (there is neither an advertisement nor an HTTP server when the service only looks for other services)
+        if (advertisement != null)
+        {
+            advertisement.close();
+        }
         // JmDNS is only used to find other services, this app is advertised by MdnsAdvertisement
         closeQuietly(jmDns);
-        httpServer.close();
+        if (httpServer != null)
+        {
+            httpServer.close();
+        }
     }
 
     private void startDiscovery()

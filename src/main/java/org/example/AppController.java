@@ -106,7 +106,8 @@ public class AppController implements AutoCloseable
     private OscEndpoint osc;
     private ParameterProcessor processor;
     private Runnable unregisterParameterListener;
-    private VrchatParameterScanner scanner;
+    /** Volatile: the OSC thread asks it for a rescan when another avatar was loaded. */
+    private volatile VrchatParameterScanner scanner;
     private Consumer<OscQueryServiceProfile> scannerDiscoveryListener;
     /** True while a test mode session is started or running. */
     private volatile boolean testMode;
@@ -382,8 +383,9 @@ public class AppController implements AutoCloseable
 
             setStatus(State.CONNECTING, "Opening the OSC port...");
             openOscEndpoint(config);
-            unregisterParameterListener = registerParameterListener(osc.listener(), config, processor);
-            startParameterScanner(config);
+            SpsParameterInput input = SpsParameterInput.register(osc.listener(), config, processor, this::rescanParameters);
+            unregisterParameterListener = input::unregister;
+            startParameterScanner(config, input);
             processor.run();
             log.info("Running ({} mode, {})", config.processingAlgorithm().getLabel(), config.spsType());
             setStatus(State.RUNNING, osc.describe(), warning);
@@ -578,23 +580,6 @@ public class AppController implements AutoCloseable
         }, "Device-Shutdown-thread"));
     }
 
-    /**
-     * Registers the listener for the avatar parameters that drive the app. VRChat sends the root and the tip
-     * proximity of a penetrator in the same OSC packet, so in ORIFICE mode both are passed to the processor together.
-     */
-    private static Runnable registerParameterListener(OscListener osc, ConfigProperties config, ParameterProcessor processor)
-    {
-        String rootParameter = config.avatarParameter();
-        if (config.spsType() == SpsType.PENETRATOR)
-        {
-            return osc.registerPacketListener(List.of(rootParameter), values -> processor.actOnValueChange(values.get(rootParameter)));
-        }
-        String tipParameter = config.penetratorTipParameter();
-        log.info("Penetrator length will be auto-detected from root proximity '{}' and tip proximity '{}'", rootParameter, tipParameter);
-        return osc.registerPacketListener(List.of(rootParameter, tipParameter),
-                values -> processor.actOnProximityChange(values.get(rootParameter), values.get(tipParameter)));
-    }
-
     /** Opens the OSC port, or keeps the one that is open when it was opened with the same settings. */
     private void openOscEndpoint(ConfigProperties config) throws IOException
     {
@@ -610,19 +595,38 @@ public class AppController implements AutoCloseable
         osc = OscEndpoint.open(config);
     }
 
-    /** Logs whether the avatar parameter matches one that VRChat reports (a validation aid, OSCQuery only). */
-    private void startParameterScanner(ConfigProperties config)
+    /**
+     * Reads the avatar parameters VRChat reports through OSCQuery: logs whether the avatar parameter matches one of
+     * them (a validation aid), and passes their values to the SPS 3 depth calculation, which needs values VRChat
+     * does not send on its own.
+     */
+    private void startParameterScanner(ConfigProperties config, SpsParameterInput input)
     {
-        OscQueryService oscQueryService = osc.oscQueryService();
-        if (oscQueryService == null)
+        OscQueryService discoveryService = osc.discoveryService();
+        if (discoveryService == null)
         {
+            if (!config.sps3Parameters().isEmpty())
+            {
+                log.warn("VRChat's OSCQuery service cannot be looked for, so the values SPS 3 needs cannot be read."
+                        + " An avatar built with SPS 3 will only move the device after it was loaded again.");
+            }
             return;
         }
         scanner = VrchatParameterScanner.start(listener ->
         {
             scannerDiscoveryListener = listener;
-            oscQueryService.addDiscoveryListener(listener);
-        }, config);
+            discoveryService.addDiscoveryListener(listener);
+        }, config, input::seed);
+    }
+
+    /** Asks for the avatar parameters to be read again soon; called from the OSC thread. */
+    private void rescanParameters()
+    {
+        VrchatParameterScanner currentScanner = scanner;
+        if (currentScanner != null)
+        {
+            currentScanner.rescanSoon();
+        }
     }
 
     private void stopParameterScanner()
@@ -632,9 +636,9 @@ public class AppController implements AutoCloseable
             return;
         }
         scanner.close();
-        if (osc != null && osc.oscQueryService() != null && scannerDiscoveryListener != null)
+        if (osc != null && osc.discoveryService() != null && scannerDiscoveryListener != null)
         {
-            osc.oscQueryService().removeDiscoveryListener(scannerDiscoveryListener);
+            osc.discoveryService().removeDiscoveryListener(scannerDiscoveryListener);
         }
         scanner = null;
         scannerDiscoveryListener = null;
@@ -697,11 +701,13 @@ public class AppController implements AutoCloseable
     /**
      * The OSC port the app receives the avatar parameters on.
      *
-     * @param oscQueryService null when OSCQuery is not used
-     * @param port            port the listener is bound to
+     * @param oscQueryService  null when OSCQuery is not used
+     * @param discoveryService finds VRChat's own OSCQuery service: {@code oscQueryService} when OSCQuery is used,
+     *                         otherwise a service that only looks for others; null when that could not be started
+     * @param port             port the listener is bound to
      */
-    private record OscEndpoint(OscListener listener, OscQueryService oscQueryService, int port,
-                               boolean useOscQuery, int configuredPort)
+    private record OscEndpoint(OscListener listener, OscQueryService oscQueryService,
+                               OscQueryService discoveryService, int port, boolean useOscQuery, int configuredPort)
     {
         static OscEndpoint open(ConfigProperties config) throws IOException
         {
@@ -725,15 +731,34 @@ public class AppController implements AutoCloseable
 
         private static OscEndpoint plain(ConfigProperties config) throws IOException
         {
+            OscListener oscListener;
             try
             {
-                return new OscEndpoint(new OscListener(config.listenOnPort()), null, config.listenOnPort(),
-                        config.useOscQuery(), config.listenOnPort());
+                oscListener = new OscListener(config.listenOnPort());
             }
             catch (IOException e)
             {
                 throw new IOException("Port %d is already in use by another application. Turn on OSCQuery or choose"
                         .formatted(config.listenOnPort()) + " another port.", e);
+            }
+            return new OscEndpoint(oscListener, null, startDiscoveryOnly(), config.listenOnPort(),
+                    config.useOscQuery(), config.listenOnPort());
+        }
+
+        /**
+         * VRChat's OSCQuery service can be read without announcing this app, which is all that is needed to read
+         * the avatar parameters. Receiving OSC messages never depends on it.
+         */
+        private static OscQueryService startDiscoveryOnly()
+        {
+            try
+            {
+                return OscQueryService.startDiscoveryOnly();
+            }
+            catch (RuntimeException e)
+            {
+                log.warn("Could not look for VRChat's OSCQuery service: {}", e.getMessage());
+                return null;
             }
         }
 
@@ -763,7 +788,8 @@ public class AppController implements AutoCloseable
                     OscQueryService oscQueryService = OscQueryService.start(port);
                     log.info("OSCQuery is enabled: VRChat will send OSC messages to port {} (the configured port {} is"
                             + " ignored while OSCQuery is used)", port, config.listenOnPort());
-                    return new OscEndpoint(oscListener, oscQueryService, port, true, config.listenOnPort());
+                    return new OscEndpoint(oscListener, oscQueryService, oscQueryService, port, true,
+                            config.listenOnPort());
                 }
                 catch (IOException e)
                 {
@@ -788,9 +814,9 @@ public class AppController implements AutoCloseable
 
         void close()
         {
-            if (oscQueryService != null)
+            if (discoveryService != null)
             {
-                oscQueryService.close();
+                discoveryService.close(); // The OSCQuery service itself when OSCQuery is used
             }
             listener.close();
         }
