@@ -955,7 +955,8 @@ public class SettingsPanel extends JPanel
         var avatar = section("Avatar");
         addRow(avatar, controlRow("SPS type",
                 "Which SPS component of your avatar moves the device: your own penetrator, or the orifice someone"
-                        + " else penetrates.", spsType));
+                        + " else penetrates. Avatars built with SPS 1, SPS 2 and SPS 3 (VRCFury) all work, the version"
+                        + " is detected automatically.", spsType));
         addRow(avatar, controlRow("Interact with",
                 "Whose SPS contacts move the device: only you, only other players, or both. Not used with a custom"
                         + " avatar parameter.", interactWith));
@@ -978,15 +979,19 @@ public class SettingsPanel extends JPanel
                 "OSC address of the SPS parameter that drives the device. It follows 'SPS type' and 'Interact"
                         + " with', so you only need 'Use a custom avatar parameter' when your avatar uses a different"
                         + " parameter, for example:\n"
-                        + "Penetrator: " + ConfigProperties.DEFAULT_PENETRATOR_PARAMETER + "\n"
-                        + "Orifice: " + ConfigProperties.DEFAULT_ORIFICE_PARAMETER + "\n"
+                        + "Penetrator (SPS 1/2): " + ConfigProperties.DEFAULT_PENETRATOR_PARAMETER + "\n"
+                        + "Orifice (SPS 1/2): " + ConfigProperties.DEFAULT_ORIFICE_PARAMETER + "\n"
                         + "Penetrator (SPS 3): " + ConfigProperties.DEFAULT_SPS3_PENETRATOR_PARAMETER + "\n"
                         + "Orifice (SPS 3): " + ConfigProperties.DEFAULT_SPS3_ORIFICE_PARAMETER + "\n"
                         + "'*' matches any name. In Orifice mode the parameter has to end with 'NewRoot', the matching"
                         + " 'NewTip' parameter is found automatically. An SPS 3 parameter has to end with 'DepthSelf'"
                         + " or 'DepthOthers', the other parameters of that plug or socket are found automatically.\n"
-                        + "Without a custom parameter avatars built with SPS 2 and with SPS 3 both work, the version"
-                        + " is detected automatically."));
+                        + "Without a custom parameter avatars built with SPS 1, SPS 2 and SPS 3 all work, the version"
+                        + " is detected automatically.\n"
+                        + "SPS 1/2 avatar with several sockets turned on at once (Dual Mode, Stealth Mode, or Legacy"
+                        + " Compatibility turned off)? Their values get mixed, so replace '*' with the name of one socket,"
+                        + " for example /avatar/parameters/OGB/Orf/<socket name>/PenOthersNewRoot. The Logs tab lists"
+                        + " the names of your sockets."));
         addRow(avatar, avatarParameterRow);
         page.add(avatar);
         page.add(Box.createVerticalStrut(12));

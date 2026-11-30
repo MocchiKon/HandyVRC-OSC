@@ -38,6 +38,7 @@ final class SpsParameterInput
     private final ParameterProcessor processor;
     private final Runnable rescanRequest;
     private final List<Runnable> unregisterListeners = new ArrayList<>();
+    private final LegacyZoneMixDetector zoneMix = new LegacyZoneMixDetector();
 
     private SpsParameterInput(Sps3DepthTracker sps3Tracker, ParameterProcessor processor, Runnable rescanRequest)
     {
@@ -82,9 +83,10 @@ final class SpsParameterInput
         {
             return; // A custom avatar parameter that only names SPS 3 contacts
         }
+        registerZoneMixCheck(osc, rootParameters);
         if (config.spsType() == SpsType.PENETRATOR)
         {
-            log.info("Listening for the SPS 2 penetration parameter(s) {}", rootParameters);
+            log.info("Listening for the SPS 1/2 penetration parameter(s) {}", rootParameters);
             unregisterListeners.add(osc.registerPacketListener(rootParameters, values ->
             {
                 Float penetration = firstValue(values, rootParameters);
@@ -96,12 +98,74 @@ final class SpsParameterInput
             return;
         }
         List<String> tipParameters = config.legacyTipParameters();
-        log.info("SPS 2: the penetrator length will be auto-detected from root proximity {} and tip proximity {}",
+        log.info("SPS 1/2: the penetrator length will be auto-detected from root proximity {} and tip proximity {}",
                 rootParameters, tipParameters);
         List<String> parameters = new ArrayList<>(rootParameters);
         parameters.addAll(tipParameters);
         unregisterListeners.add(osc.registerPacketListener(parameters, values ->
                 processor.actOnProximityChange(firstValue(values, rootParameters), firstValue(values, tipParameters))));
+    }
+
+    /**
+     * Warns (once per avatar) when the SPS 1/2 parameters come from several sockets or penetrators at the same time,
+     * because their values get mixed then (see {@link LegacyZoneMixDetector}).
+     */
+    private void registerZoneMixCheck(OscListener osc, List<String> rootParameters)
+    {
+        List<OscAddressPattern> patterns = rootParameters.stream().map(OscAddressPattern::new).toList();
+        // Most of what VRChat sends is ruled out by the fixed start of the patterns, without the costlier matching
+        List<String> prefixes = rootParameters.stream().map(SpsParameterInput::literalPrefix).toList();
+        unregisterListeners.add(osc.registerMessageListener(address ->
+        {
+            for (int i = 0; i < patterns.size(); i++)
+            {
+                if (address.startsWith(prefixes.get(i)) && patterns.get(i).matches(address))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }, this::checkForMixedZones));
+    }
+
+    /** Visible for tests. */
+    void checkForMixedZones(Map<String, Object> argumentsByAddress)
+    {
+        long now = System.currentTimeMillis();
+        argumentsByAddress.forEach((address, argument) ->
+        {
+            Float value = toFloat(argument);
+            if (value == null)
+            {
+                return;
+            }
+            List<String> names = zoneMix.update(address, value, now);
+            if (names.isEmpty())
+            {
+                return;
+            }
+            boolean orifice = LegacyZoneMixDetector.isOrificeAddress(address);
+            log.warn("The SPS 1/2 {} '{}' report at the same time, so their values get mixed and the device can jump"
+                            + " between them. Turn on only one {} in the SPS menu of your avatar, or check 'Use a custom"
+                            + " avatar parameter' and name one of them, for example {}",
+                    orifice ? "sockets" : "penetrators", String.join("', '", names), orifice ? "socket" : "penetrator",
+                    address.replace(OscAddressSanitizer.REPLACEMENT_CHAR, ' '));
+        });
+    }
+
+    /** @return the part of an OSC pattern before its first wildcard, as received addresses spell it */
+    private static String literalPrefix(String pattern)
+    {
+        int end = pattern.length();
+        for (char wildcard : new char[]{'*', '?', '[', '{'})
+        {
+            int index = pattern.indexOf(wildcard);
+            if (index >= 0)
+            {
+                end = Math.min(end, index);
+            }
+        }
+        return OscAddressSanitizer.sanitizeAddress(pattern.substring(0, end));
     }
 
     /**
@@ -138,6 +202,7 @@ final class SpsParameterInput
         if (argumentsByAddress.containsKey(AVATAR_CHANGE_ADDRESS))
         {
             log.info("Another avatar was loaded in VRChat, reading its parameters");
+            zoneMix.reset();
             if (sps3Tracker != null)
             {
                 sps3Tracker.reset();

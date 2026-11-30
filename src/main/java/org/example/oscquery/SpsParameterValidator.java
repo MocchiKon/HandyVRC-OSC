@@ -19,8 +19,8 @@ public final class SpsParameterValidator
     private static final int MAX_OTHER_PARAMETERS_LOGGED = 50;
     /** Added by VRCFury (SPS 3) to avatars that were built with haptics turned off. */
     private static final String HAPTICS_DISABLED_PARAMETER = "/avatar/parameters/OGB/HapticsDisabled";
-    private static final String LEGACY_PARAMETER = "avatarParameter (SPS 2)";
-    private static final String TIP_PARAMETER = "tip parameter (SPS 2, derived from avatarParameter)";
+    private static final String LEGACY_PARAMETER = "avatarParameter (SPS 1/2)";
+    private static final String TIP_PARAMETER = "tip parameter (SPS 1/2, derived from avatarParameter)";
 
     /**
      * Logs all penetrator/orifice candidates found in the OSC namespace of VRChat and validates the configured
@@ -75,7 +75,7 @@ public final class SpsParameterValidator
     {
         if (detection.hasSps3() && detection.hasLegacySps())
         {
-            return "SPS 3 (OGB/Plug, OGB/Socket) and SPS 2 (OGB/Pen, OGB/Orf) parameters found, both are used";
+            return "SPS 3 (OGB/Plug, OGB/Socket) and SPS 1/2 (OGB/Pen, OGB/Orf) parameters found, both are used";
         }
         if (detection.hasSps3())
         {
@@ -83,7 +83,7 @@ public final class SpsParameterValidator
         }
         if (detection.hasLegacySps())
         {
-            return "SPS 2 (OGB/Pen, OGB/Orf)";
+            return "SPS 1/2 (OGB/Pen, OGB/Orf)";
         }
         return "no SPS parameters found";
     }

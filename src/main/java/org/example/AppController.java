@@ -106,6 +106,8 @@ public class AppController implements AutoCloseable
     private OscEndpoint osc;
     private ParameterProcessor processor;
     private Runnable unregisterParameterListener;
+    /** Turns on the haptic contacts VRCFury keeps off until an app asks for them (needed by some SPS 2 avatars). */
+    private OgbEnabledSender ogbEnabledSender;
     /** Volatile: the OSC thread asks it for a rescan when another avatar was loaded. */
     private volatile VrchatParameterScanner scanner;
     private Consumer<OscQueryServiceProfile> scannerDiscoveryListener;
@@ -385,7 +387,8 @@ public class AppController implements AutoCloseable
             openOscEndpoint(config);
             SpsParameterInput input = SpsParameterInput.register(osc.listener(), config, processor, this::rescanParameters);
             unregisterParameterListener = input::unregister;
-            startParameterScanner(config, input);
+            ogbEnabledSender = OgbEnabledSender.register(osc.listener());
+            startParameterScanner(config, input, ogbEnabledSender);
             processor.run();
             log.info("Running ({} mode, {})", config.processingAlgorithm().getLabel(), config.spsType());
             setStatus(State.RUNNING, osc.describe(), warning);
@@ -420,6 +423,11 @@ public class AppController implements AutoCloseable
             unregisterParameterListener = null;
         }
         stopParameterScanner();
+        if (ogbEnabledSender != null)
+        {
+            ogbEnabledSender.close();
+            ogbEnabledSender = null;
+        }
         if (processor != null)
         {
             processor.stop();
@@ -597,10 +605,10 @@ public class AppController implements AutoCloseable
 
     /**
      * Reads the avatar parameters VRChat reports through OSCQuery: logs whether the avatar parameter matches one of
-     * them (a validation aid), and passes their values to the SPS 3 depth calculation, which needs values VRChat
-     * does not send on its own.
+     * them (a validation aid), passes their values to the SPS 3 depth calculation, which needs values VRChat does
+     * not send on its own, and tells the sender of the VRCFury haptics parameters whether the avatar has them.
      */
-    private void startParameterScanner(ConfigProperties config, SpsParameterInput input)
+    private void startParameterScanner(ConfigProperties config, SpsParameterInput input, OgbEnabledSender ogbSender)
     {
         OscQueryService discoveryService = osc.discoveryService();
         if (discoveryService == null)
@@ -616,7 +624,11 @@ public class AppController implements AutoCloseable
         {
             scannerDiscoveryListener = listener;
             discoveryService.addDiscoveryListener(listener);
-        }, config, input::seed);
+        }, config, (service, parameters) ->
+        {
+            input.seed(parameters);
+            ogbSender.onAvatarParameters(service, parameters);
+        });
     }
 
     /** Asks for the avatar parameters to be read again soon; called from the OSC thread. */

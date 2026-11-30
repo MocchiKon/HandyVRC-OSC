@@ -66,6 +66,12 @@ class OscQueryTreeClientTest
             }
             """;
 
+    /** What VRChat answers to {@code /?HOST_INFO}. */
+    private static final String VRCHAT_HOST_INFO = """
+            {"NAME": "VRChat-Client-Test", "EXTENSIONS": {"ACCESS": true, "CLIPMODE": false, "RANGE": true,
+             "TYPE": true, "VALUE": true}, "OSC_IP": "127.0.0.1", "OSC_PORT": 9000, "OSC_TRANSPORT": "UDP"}
+            """;
+
     private HttpServer httpServer;
     private int port;
 
@@ -76,7 +82,8 @@ class OscQueryTreeClientTest
         port = httpServer.getAddress().getPort();
         httpServer.createContext("/", exchange ->
         {
-            byte[] body = VRCHAT_TREE.getBytes(StandardCharsets.UTF_8);
+            boolean hostInfo = "HOST_INFO".equals(exchange.getRequestURI().getQuery());
+            byte[] body = (hostInfo ? VRCHAT_HOST_INFO : VRCHAT_TREE).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
             try (OutputStream out = exchange.getResponseBody())
@@ -171,5 +178,77 @@ class OscQueryTreeClientTest
                 List.of(InetAddress.getLoopbackAddress()), 1); // port 1 is never an OSCQuery service
 
         assertThat(client.fetchAvatarParameters(unreachable)).isEmpty();
+    }
+
+    @Test
+    void readsWhereTheServiceReceivesOscMessagesFromItsHostInfo()
+    {
+        var client = new OscQueryTreeClient(Duration.ofSeconds(2));
+        var vrchat = new OscQueryServiceProfile("VRChat-Client-Test", List.of(InetAddress.getLoopbackAddress()), port);
+
+        assertThat(client.fetchOscInput(vrchat)).isEqualTo(new InetSocketAddress("127.0.0.1", 9000));
+    }
+
+    @Test
+    void readsNoOscInputWhenTheServiceCannotBeReached()
+    {
+        var client = new OscQueryTreeClient(Duration.ofMillis(500));
+        var unreachable = new OscQueryServiceProfile("VRChat-Client-Test",
+                List.of(InetAddress.getLoopbackAddress()), 1);
+
+        assertThat(client.fetchOscInput(unreachable)).isNull();
+    }
+
+    @Test
+    void usesTheOscAddressTheHostInfoNames() throws Exception
+    {
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"192.168.1.50\"", "9002"), loopback()))
+                .isEqualTo(new InetSocketAddress("192.168.1.50", 9002));
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"127.0.0.1\"", "9000"), loopback()))
+                .isEqualTo(new InetSocketAddress("127.0.0.1", 9000));
+    }
+
+    @Test
+    void usesTheAddressTheServiceAnsweredAtWhenTheHostInfoNamesNoUsableOne() throws Exception
+    {
+        InetAddress quest = InetAddress.getByName("192.0.2.10"); // Never an address of this computer
+
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"0.0.0.0\"", "9000"), quest))
+                .as("wildcard address").isEqualTo(new InetSocketAddress(quest, 9000));
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"\"", "9000"), quest))
+                .as("empty address").isEqualTo(new InetSocketAddress(quest, 9000));
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo(null, "9000"), quest))
+                .as("no address").isEqualTo(new InetSocketAddress(quest, 9000));
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"127.0.0.1\"", "9000"), quest))
+                .as("loopback of another device").isEqualTo(new InetSocketAddress(quest, 9000));
+    }
+
+    @Test
+    void readsNoOscInputFromAHostInfoWithoutAValidPort() throws Exception
+    {
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"127.0.0.1\"", null), loopback())).isNull();
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"127.0.0.1\"", "0"), loopback())).isNull();
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"127.0.0.1\"", "70000"), loopback())).isNull();
+        assertThat(OscQueryTreeClient.parseOscInput(hostInfo("\"127.0.0.1\"", "\"port\""), loopback())).isNull();
+    }
+
+    /** @param ip and port as JSON values, null to leave them out */
+    private static JsonNode hostInfo(String ip, String port) throws IOException
+    {
+        StringBuilder json = new StringBuilder("{\"NAME\": \"VRChat-Client-Test\", \"OSC_TRANSPORT\": \"UDP\"");
+        if (ip != null)
+        {
+            json.append(", \"OSC_IP\": ").append(ip);
+        }
+        if (port != null)
+        {
+            json.append(", \"OSC_PORT\": ").append(port);
+        }
+        return new ObjectMapper().readTree(json.append('}').toString());
+    }
+
+    private static InetAddress loopback() throws IOException
+    {
+        return InetAddress.getByName("127.0.0.1");
     }
 }

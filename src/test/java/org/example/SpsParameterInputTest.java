@@ -1,5 +1,9 @@
 package org.example;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.example.config.ConfigProperties;
 import org.example.config.InteractWith;
 import org.example.oscquery.OscQueryNode;
@@ -8,6 +12,7 @@ import org.example.processor.SpsType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -239,6 +244,79 @@ class SpsParameterInputTest
         await(() -> !processor.values.isEmpty() && processor.values.getLast() > 0);
         assertThat(processor.values.getLast()).isCloseTo(0.5f, within(0.0001f));
         assertThat(processor.values).doesNotContain(0.75f, 0.9f);
+    }
+
+    @Test
+    void warnsWhenSeveralSps2SocketsReportAtTheSameTime() throws Exception
+    {
+        ListAppender<ILoggingEvent> logs = captureLogs();
+        try
+        {
+            register(config(SpsType.ORIFICE, InteractWith.OTHERS));
+
+            send(OscTestPackets.message("/avatar/parameters/OGB/Orf/Front Socket/PenOthersNewRoot", 0.5f));
+            send(OscTestPackets.message("/avatar/parameters/OGB/Orf/Back/PenOthersNewRoot", 0.4f));
+            send(OscTestPackets.message("/avatar/parameters/OGB/Orf/Back/PenOthersNewRoot", 0.45f));
+
+            await(() -> mixWarnings(logs) > 0);
+            Thread.sleep(100);
+            assertThat(mixWarnings(logs)).as("warned once").isEqualTo(1);
+            assertThat(logs.list.stream().filter(event -> event.getLevel() == Level.WARN).findFirst().orElseThrow()
+                    .getFormattedMessage())
+                    .contains("'Front Socket', 'Back'")
+                    .contains("/avatar/parameters/OGB/Orf/Back/PenOthersNewRoot");
+        }
+        finally
+        {
+            stopCapturingLogs(logs);
+        }
+    }
+
+    @Test
+    void doesNotWarnAboutOneSocketOrANamedOne() throws Exception
+    {
+        ListAppender<ILoggingEvent> logs = captureLogs();
+        try
+        {
+            register(ConfigProperties.defaults().toBuilder()
+                    .spsType(SpsType.ORIFICE)
+                    .avatarParameter("/avatar/parameters/OGB/Orf/Front Socket/PenOthersNewRoot")
+                    .customAvatarParameter(true)
+                    .build());
+
+            send(OscTestPackets.message("/avatar/parameters/OGB/Orf/Front Socket/PenOthersNewRoot", 0.5f));
+            send(OscTestPackets.message("/avatar/parameters/OGB/Orf/Back/PenOthersNewRoot", 0.4f));
+            send(OscTestPackets.message("/avatar/parameters/OGB/Orf/Front Socket/PenOthersNewRoot", 0.6f));
+            await(() -> processor.proximities.size() >= 2);
+            Thread.sleep(100);
+
+            assertThat(mixWarnings(logs)).isZero();
+            assertThat(processor.proximities).extracting(List::getFirst).containsExactly(0.5f, 0.6f);
+        }
+        finally
+        {
+            stopCapturingLogs(logs);
+        }
+    }
+
+    private static ListAppender<ILoggingEvent> captureLogs()
+    {
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        ((Logger) LoggerFactory.getLogger(SpsParameterInput.class)).addAppender(appender);
+        return appender;
+    }
+
+    private static void stopCapturingLogs(ListAppender<ILoggingEvent> appender)
+    {
+        ((Logger) LoggerFactory.getLogger(SpsParameterInput.class)).detachAppender(appender);
+    }
+
+    private static long mixWarnings(ListAppender<ILoggingEvent> logs)
+    {
+        return logs.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN && event.getFormattedMessage().contains("at the same time"))
+                .count();
     }
 
     private void register(ConfigProperties config)

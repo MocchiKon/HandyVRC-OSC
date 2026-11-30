@@ -48,7 +48,7 @@ public class VrchatParameterScanner implements Closeable
 
     private final OscQueryTreeClient treeClient;
     private final BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer;
-    private final Consumer<List<OscQueryNode>> valuesConsumer;
+    private final BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> valuesConsumer;
     /** Guards {@link #fastScansLeft} and wakes the scan thread up. */
     private final Object wakeUp = new Object();
     private int fastScansLeft;
@@ -61,7 +61,7 @@ public class VrchatParameterScanner implements Closeable
     private String lastLoggedState = "";
 
     private VrchatParameterScanner(BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer,
-                                   Consumer<List<OscQueryNode>> valuesConsumer)
+                                   BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> valuesConsumer)
     {
         this.reportConsumer = reportConsumer;
         this.valuesConsumer = valuesConsumer;
@@ -75,11 +75,12 @@ public class VrchatParameterScanner implements Closeable
      *
      * @param discoverySource registers the listener that is called for every discovered OSCQuery service
      *                        (usually {@code oscQueryService::addDiscoveryListener})
-     * @param valuesConsumer  called (on the scan thread) with the avatar parameters and their current values
-     *                        every time they were read
+     * @param valuesConsumer  called (on the scan thread) with the service the avatar parameters were read from and
+     *                        the parameters with their current values, every time they were read
      */
     public static VrchatParameterScanner start(Consumer<Consumer<OscQueryServiceProfile>> discoverySource,
-                                               ConfigProperties config, Consumer<List<OscQueryNode>> valuesConsumer)
+                                               ConfigProperties config,
+                                               BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> valuesConsumer)
     {
         return start(discoverySource, (profile, parameters) ->
         {
@@ -94,13 +95,13 @@ public class VrchatParameterScanner implements Closeable
     static VrchatParameterScanner start(Consumer<Consumer<OscQueryServiceProfile>> discoverySource,
                                         BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer)
     {
-        return start(discoverySource, reportConsumer, parameters -> {});
+        return start(discoverySource, reportConsumer, (profile, parameters) -> {});
     }
 
     /** Visible for tests. */
     static VrchatParameterScanner start(Consumer<Consumer<OscQueryServiceProfile>> discoverySource,
                                         BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> reportConsumer,
-                                        Consumer<List<OscQueryNode>> valuesConsumer)
+                                        BiConsumer<OscQueryServiceProfile, List<OscQueryNode>> valuesConsumer)
     {
         var scanner = new VrchatParameterScanner(reportConsumer, valuesConsumer);
         discoverySource.accept(scanner::onServiceDiscovered);
@@ -168,7 +169,7 @@ public class VrchatParameterScanner implements Closeable
             {
                 parametersFound = true;
                 reportIfChanged(profile, parameters);
-                valuesConsumer.accept(parameters);
+                valuesConsumer.accept(profile, parameters);
                 return;
             }
         }

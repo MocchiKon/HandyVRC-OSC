@@ -15,7 +15,7 @@ See it in action: [https://x.com/MocchiKon/status/2116869874005717483](https://x
   * **Bluetooth** on your PC (recommended)
   * **Wi-Fi**: The Handy connected to Wi-Fi
   * [Intiface Central](https://intiface.com/central/) (see [Connecting through Intiface](#connecting-through-intiface))
-* An avatar with **SPS**. Tested using [VRCFury](https://vrcfury.com/sps/) 1.1522 (⚠️App might not work with newer versions). Avatars built with SPS 2 and SPS 3 both work.
+* An avatar with **SPS**. Tested using [VRCFury](https://vrcfury.com/sps/) 1.1522 (⚠️App might not work with newer versions). Avatars built with SPS 1, SPS 2 and SPS 3 all work, the version is detected automatically.
 * **OSC enabled** in VRChat (Action menu → Options → OSC → Enabled)
 
 ## Getting started
@@ -65,6 +65,11 @@ let [Intiface Central](https://intiface.com/central/) handle the device:
 * **It stopped working after updating VRCFury:** VRCFury updates may introduce breaking changes to SPS parameters, which can break this app's integration. Rollback to the last working version and open an issue in this repository.
 * **An SPS 3 avatar doesn't move the Handy:** SPS 3 needs values that VRChat only tells through OSCQuery, so OSC has
   to be enabled in VRChat before the app is started. Loading your avatar again (or resetting it) also helps.
+* **The Handy jumps around with an SPS 1 or SPS 2 avatar that has several sockets:** normally only one socket is on at
+  a time, but with **Dual Mode** or **Stealth Mode** on, or with **Legacy Compatibility** turned off (SPS 2), several
+  sockets can be on at once. Their values then get mixed (the **Logs** tab warns about it). Turn on only one socket,
+  or check **Use a custom avatar parameter** and replace `*` with the name of one socket, for example
+  `/avatar/parameters/OGB/Orf/<socket name>/PenOthersNewRoot`. The **Logs** tab lists the names of your sockets.
 * **Still nothing:** open the **Logs** tab and look for what went wrong.
 * **The Handy doesn't connect over Bluetooth:** check that Bluetooth is on and the Handy is on Firmware 4.
 * **The Handy doesn't connect over Wi-Fi:** make sure the Handy is online in the Handy app, that the **connection

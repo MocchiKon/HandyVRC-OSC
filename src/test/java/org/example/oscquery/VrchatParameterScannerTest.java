@@ -106,7 +106,8 @@ class VrchatParameterScannerTest
         List<List<OscQueryNode>> readParameters = new CopyOnWriteArrayList<>();
         var profile = new OscQueryServiceProfile("VRChat-Client-Test", List.of(InetAddress.getLoopbackAddress()), port);
         scanner = VrchatParameterScanner.start(listener -> listener.accept(profile),
-                (reportedProfile, parameters) -> reports.add(parameters), readParameters::add);
+                (reportedProfile, parameters) -> reports.add(parameters),
+                (readProfile, parameters) -> readParameters.add(parameters));
         awaitReport();
 
         scanner.scanOnce();
@@ -122,7 +123,8 @@ class VrchatParameterScannerTest
         List<List<OscQueryNode>> readParameters = new CopyOnWriteArrayList<>();
         var discoveryListener = new AtomicReference<Consumer<OscQueryServiceProfile>>();
         scanner = VrchatParameterScanner.start(discoveryListener::set,
-                (reportedProfile, parameters) -> reports.add(parameters), readParameters::add);
+                (reportedProfile, parameters) -> reports.add(parameters),
+                (readProfile, parameters) -> readParameters.add(parameters));
         // The first look found no service, so the next regular scan is seconds away
         Thread.sleep(300);
         assertThat(readParameters).isEmpty();

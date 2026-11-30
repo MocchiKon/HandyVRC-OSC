@@ -6,6 +6,9 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
@@ -20,16 +23,18 @@ import java.util.List;
 /**
  * Reads the OSC address space that another OSCQuery service (VRChat) serves over HTTP.
  * <p>
- * Used for validating the configured avatar parameters and for reading the values VRChat does not send over OSC
- * on its own (SPS 3 needs them). Every problem is handled gracefully: the returned list is simply empty when the
- * tree cannot be read.
+ * Used for validating the configured avatar parameters, for reading the values VRChat does not send over OSC on its
+ * own (SPS 3 needs them) and for finding where VRChat receives OSC messages. Every problem is handled gracefully: the
+ * returned list is simply empty (or the address null) when the service cannot be read.
  */
 @Slf4j
 public class OscQueryTreeClient
 {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String AVATAR_PARAMETERS_PATH = "/avatar/parameters";
+    private static final String HOST_INFO_QUERY = "HOST_INFO";
     private static final int HTTP_OK = 200;
+    private static final int MAX_PORT = 65_535;
 
     private final HttpClient httpClient;
     private final Duration timeout;
@@ -74,8 +79,99 @@ public class OscQueryTreeClient
 
     List<OscQueryNode> fetchAvatarParameters(InetAddress address, int port) throws IOException, InterruptedException
     {
+        return parseAvatarParameters(fetchJson(address, port, null));
+    }
+
+    /**
+     * Reads where the given service (VRChat) receives OSC messages from its {@code HOST_INFO}, trying all of its
+     * addresses and finally loopback, like {@link #fetchAvatarParameters(OscQueryServiceProfile)}.
+     *
+     * @return the address and UDP port OSC messages for the service are sent to, or null when they cannot be read
+     */
+    public InetSocketAddress fetchOscInput(OscQueryServiceProfile profile)
+    {
+        for (InetAddress address : addressesToTry(profile))
+        {
+            try
+            {
+                InetSocketAddress oscInput = parseOscInput(fetchJson(address, profile.port(), HOST_INFO_QUERY), address);
+                if (oscInput != null)
+                {
+                    return oscInput;
+                }
+            }
+            catch (IOException e)
+            {
+                log.debug("Could not read HOST_INFO of {} at {}: {}", profile.name(), address.getHostAddress(),
+                        e.getMessage());
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Reads the OSC input of a service from its {@code HOST_INFO}. The address it names is not always usable as it
+     * is: a service that listens on all interfaces names the wildcard address, and VRChat on another device (a
+     * Quest) names its own loopback address. The address the service answered at is used instead then.
+     *
+     * @param hostInfo     the {@code HOST_INFO} the service served
+     * @param answeredFrom the address the service answered at
+     * @return the address and UDP port to send OSC messages to, or null when {@code HOST_INFO} names no valid port
+     */
+    static InetSocketAddress parseOscInput(JsonNode hostInfo, InetAddress answeredFrom)
+    {
+        JsonNode portNode = hostInfo == null ? null : hostInfo.get("OSC_PORT");
+        if (portNode == null || !portNode.canConvertToInt() || portNode.asInt() <= 0 || portNode.asInt() > MAX_PORT)
+        {
+            return null;
+        }
+        String ip = hostInfo.hasNonNull("OSC_IP") ? hostInfo.get("OSC_IP").asText().trim() : "";
+        InetAddress address = answeredFrom;
+        if (!ip.isEmpty())
+        {
+            try
+            {
+                InetAddress named = InetAddress.getByName(ip);
+                boolean unusable = named.isAnyLocalAddress() || named.isLoopbackAddress() && !isOwnAddress(answeredFrom);
+                address = unusable ? answeredFrom : named;
+            }
+            catch (UnknownHostException e)
+            {
+                log.debug("HOST_INFO names the OSC address '{}', which does not resolve: {}", ip, e.getMessage());
+            }
+        }
+        return new InetSocketAddress(address, portNode.asInt());
+    }
+
+    /** @return whether the address belongs to this computer */
+    private static boolean isOwnAddress(InetAddress address)
+    {
+        if (address.isLoopbackAddress() || address.isAnyLocalAddress())
+        {
+            return true;
+        }
+        try
+        {
+            return NetworkInterface.getByInetAddress(address) != null;
+        }
+        catch (SocketException e)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * @param query the query of the request ({@code HOST_INFO}), or null for the whole tree
+     */
+    private JsonNode fetchJson(InetAddress address, int port, String query) throws IOException, InterruptedException
+    {
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(rootUri(address, port))
+                .uri(uri(address, port, query))
                 .timeout(timeout)
                 .header("Accept", "application/json")
                 .GET()
@@ -85,7 +181,7 @@ public class OscQueryTreeClient
         {
             throw new IOException("OSCQuery service answered with status " + response.statusCode());
         }
-        return parseAvatarParameters(OBJECT_MAPPER.readTree(response.body()));
+        return OBJECT_MAPPER.readTree(response.body());
     }
 
     /**
@@ -165,11 +261,11 @@ public class OscQueryTreeClient
         return List.copyOf(addresses);
     }
 
-    private static URI rootUri(InetAddress address, int port) throws IOException
+    private static URI uri(InetAddress address, int port, String query) throws IOException
     {
         try
         {
-            return new URI("http", null, address.getHostAddress(), port, "/", null, null);
+            return new URI("http", null, address.getHostAddress(), port, "/", query, null);
         }
         catch (URISyntaxException e)
         {
